@@ -79,10 +79,15 @@ function dockSet(id,n){const e=$('#dk_'+id);if(!e)return;e.querySelector('b').te
 function fit(){const r=cv.getBoundingClientRect();if(!r.width)return;dpr=Math.min(window.devicePixelRatio||1,2.5);const w=Math.round(r.width*dpr),h=Math.round(r.height*dpr);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}scale=r.width/LW;frame.style.setProperty('--u',scale+'px')}
 const ro=new ResizeObserver(fit);ro.observe(cv);
 function toLogical(e){const r=cv.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*LW,y:(e.clientY-r.top)/r.height*LH}}
-let errN=0;
+let errN=0,artAt=0;
 function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;
  if(scene){try{const s0=scene;s0.update(dt);/* an update can swap the scene (a break ending); the new one must update before its first draw */if(scene===s0){ctx.setTransform(dpr*scale,0,0,dpr*scale,0,0);scene.draw(ctx)}errN=0}catch(e){if(++errN===1||errN%300===0){console.error(e);toast('Game error: '+(e&&e.message||e))}}}
- else if(!$('#menu').hidden){for(const a of arts){const c=$(a.id),r=c.getBoundingClientRect();if(!r.width)continue;const d=Math.min(window.devicePixelRatio||1,2.5),w=Math.round(r.width*d),h=Math.round(r.height*d);if(c.width!==w||c.height!==h){c.width=w;c.height=h;a.done=false}if(reduce&&a.done)continue;a.done=true;const g=c.getContext('2d');const sc=a.wide?h/180:w/320;g.setTransform(sc,0,0,sc,0,0);a.fn(g,reduce?2:t/1000,w/sc)}}
+ else if(!$('#menu').hidden&&arts.length){/* menu cards: only the ones on screen, taking turns inside a small time budget, so many games never cost more than a few ms a frame */
+  const t0=performance.now(),n=arts.length,vh=window.innerHeight,d=Math.min(window.devicePixelRatio||1,2);
+  for(let i=0;i<n;i++){const a=arts[(artAt+i)%n],c=a.el&&a.el.isConnected?a.el:(a.el=$(a.id));if(!c)continue;const r=c.getBoundingClientRect();if(!r.width||r.bottom<-40||r.top>vh+40)continue;
+   const w=Math.round(r.width*d),h=Math.round(r.height*d);if(c.width!==w||c.height!==h){c.width=w;c.height=h;a.done=false}if(reduce&&a.done)continue;a.done=true;
+   const g=c.getContext('2d'),sc=a.wide?h/180:w/320;g.setTransform(sc,0,0,sc,0,0);try{a.fn(g,reduce?2:t/1000,w/sc)}catch(e){}
+   if(performance.now()-t0>6){artAt=(artAt+i+1)%n;break}}}
  requestAnimationFrame(loop)}
 cv.addEventListener('pointerdown',e=>{if(!scene)return;try{cv.setPointerCapture(e.pointerId)}catch(_){}scene.down&&scene.down(toLogical(e))});
 cv.addEventListener('pointermove',e=>{scene&&scene.move&&scene.move(toLogical(e))});
