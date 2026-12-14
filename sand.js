@@ -480,20 +480,21 @@ const Game={
   const lines=[(this.arc?'':`Level ${D.L} · `)+GOALTXT(D)].concat(this.tip||[]),h=34+(lines.length-1)*22,y=WY+190;
   g.globalAlpha=show;g.fillStyle='rgba(20,14,40,.72)';rr(g,34,y,LW-68,h,16);g.fill();g.strokeStyle='rgba(255,255,255,.5)';g.lineWidth=2;g.stroke();
   label(g,lines[0],200,y+18,19,'#ffe27a',INK,0);for(let i=1;i<lines.length;i++)label(g,lines[i],200,y+18+i*22,14.5,'#fff',INK,0);g.globalAlpha=1},
- drawGoal(g,T){const D=this.def,p=Math.min(this.progress(),D.need),b=1+this.goalBump*.12,x=10,y=WB+16,w=128,h=LH-WB-26;
+ /* bottom panels: label at the top, contents centred in the band between the label and the bottom edge (mid) */
+ drawGoal(g,T){const D=this.def,p=Math.min(this.progress(),D.need),b=1+this.goalBump*.12,x=10,y=WB+16,w=128,h=LH-WB-26,mid=y+(22+h-5)/2;
   g.fillStyle='rgba(43,29,58,.62)';rr(g,x,y,w,h,14);g.fill();
   const head=D.goal==='drain'?'DRAINS':D.goal==='sand'?'CLEAR SAND':'FREE GEMS';label(g,head,x+w/2,y+13,11,'rgba(255,255,255,.75)',INK,0);
-  if(D.goal==='sand'){const q=p/D.need;g.fillStyle='rgba(0,0,0,.35)';rr(g,x+10,y+28,w-20,14,7);g.fill();g.fillStyle='#ffcb2b';rr(g,x+10,y+28,Math.max(14,(w-20)*q),14,7);g.fill();
-   g.save();g.translate(x+w/2,y+57);g.scale(b,b);label(g,`${p} / ${D.need}`,0,0,15,'#fff',INK,3);g.restore()}
-  else if(D.goal==='drain'&&D.need>5){g.save();g.translate(x+w/2,y+44);g.scale(b,b);label(g,`${p} / ${D.need}`,0,0,24,'#fff',INK,4);g.restore()}
-  else{const n=D.need,sp=Math.min(26,(w-16)/n),x0=x+w/2-(n-1)*sp/2;for(let i=0;i<n;i++){const cx=x0+i*sp,cy=y+44,on=i<p,s=on&&i===p-1?b:1;
+  if(D.goal==='sand'){const q=p/D.need;g.fillStyle='rgba(0,0,0,.35)';rr(g,x+12,mid-12,w-24,10,5);g.fill();g.fillStyle='#ffcb2b';rr(g,x+12,mid-12,Math.max(10,(w-24)*q),10,5);g.fill();
+   g.save();g.translate(x+w/2,mid+8);g.scale(b,b);label(g,`${p} / ${D.need}`,0,0,14,'#fff',INK,3);g.restore()}
+  else if(D.goal==='drain'&&D.need>5){g.save();g.translate(x+w/2,mid);g.scale(b,b);label(g,`${p} / ${D.need}`,0,0,24,'#fff',INK,4);g.restore()}
+  else{const n=D.need,sp=Math.min(26,(w-20)/n),x0=x+w/2-(n-1)*sp/2;for(let i=0;i<n;i++){const cx=x0+i*sp,cy=mid-(D.goal==='gem'?.5:0),on=i<p,s=(on&&i===p-1?b:1)*Math.min(1,sp/24);
     if(D.goal==='gem'){g.save();g.translate(cx,cy);g.scale(s,s);g.beginPath();g.moveTo(0,-10);g.lineTo(9,-2);g.lineTo(0,11);g.lineTo(-9,-2);g.closePath();g.fillStyle=on?'#7ff0ff':'rgba(255,255,255,.15)';g.fill();g.strokeStyle=on?'#fff':'rgba(255,255,255,.4)';g.lineWidth=2;g.stroke();if(on){g.fillStyle='rgba(255,255,255,.7)';g.beginPath();g.moveTo(-5,-3);g.lineTo(0,-8);g.lineTo(1,-3);g.closePath();g.fill()}g.restore()}
     else{g.fillStyle=on?'#57e389':'rgba(255,255,255,.14)';dot(g,cx,cy,9*s);g.strokeStyle=on?'#fff':'rgba(255,255,255,.4)';g.lineWidth=2;g.beginPath();g.arc(cx,cy,9*s,0,TAU);g.stroke();if(on){g.strokeStyle='#fff';g.lineWidth=2.5;g.beginPath();g.moveTo(cx-4,cy);g.lineTo(cx-1,cy+3);g.lineTo(cx+4,cy-3);g.stroke()}}}}},
- drawNext(g,T){const x=LW-138,y=WB+16,w=128,h=LH-WB-26,N=this.pieces[this.idx];
-  g.fillStyle='rgba(43,29,58,.62)';rr(g,x,y,w,h,14);g.fill();label(g,'NEXT',x+w/2,y+13,11,'rgba(255,255,255,.75)',INK,0);
+ drawNext(g,T){const x=LW-138,y=WB+16,w=128,h=LH-WB-26,N=this.pieces[this.idx],top=y+22,bh=h-27;
+  g.fillStyle='rgba(43,29,58,.62)';rr(g,x,y,w,h,14);g.fill();label(g,N&&N.kind!=='sand'?'NEXT · '+N.kind.toUpperCase():'NEXT',x+w/2,y+13,11,N&&N.kind!=='sand'?'#ffe27a':'rgba(255,255,255,.75)',INK,0);
   if(!N)return;
-  const cs=Math.min(84/N.pw,40/N.ph,1.6);drawPiece(g,N,x+w/2-N.pw*cs/2,y+26+(42-N.ph*cs)/2,cs,T);
-  if(N.kind!=='sand')label(g,N.kind.toUpperCase(),x+w/2,y+h-8,10,'#ffe27a',INK,0)},
+  /* scale the block to fit the band whatever its shape, rotation or grain size (Big blocks are larger) */
+  const cs=Math.min((w-24)/N.pw,(bh-2)/N.ph,1.6);drawPiece(g,N,x+w/2-N.pw*cs/2,top+(bh-N.ph*cs)/2,cs,T)},
  art(g,t){drawArt(g,t)}
 };
 AP.register('sand',Game,{big:true,title:'Grain Drain',blurb:'Steer chunky blocks into a tall well, where they crumble into coloured sand. Join one colour from wall to wall and the whole mass drains away, dropping everything above it. Blocks keep coming: reach the goal before the pile tops the line.'});
