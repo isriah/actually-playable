@@ -16,20 +16,29 @@ const ET={
 const KEEPY=652,KING_R=50,KING_SP=150,PAD=22,TOWER_Y=330,WALL_Y=455,SQUAD_Y=545;
 const TW=[null,{cd:.8,dmg:1,range:100},{cd:.8,dmg:2,range:108},{cd:.6,dmg:3,range:118}];
 /* th: wave threat by level, [level,threat] control points, linear between */
+/* big: Big-board tuning. bk scales the threat per lane, by level, against Small; lanes/waves are set in the Sim */
+/* bot-tuned so Big win rates by level track Small (bot.js in the session notes); nl: lanes for Small's 1/2/3-lane levels; wm: waves vs Small */
+const BIG={bk:[[1,1],[4,1],[5,.48],[8,.38],[9,.42],[10,.5],[13,.48],[14,.44],[17,.43],[18,.42],[19,.44],[20,.5]],lw:144,boul:1,giant:1,wm:3,nl:[2,4,5]};
+function curve(T,L){if(L<=T[0][0])return T[0][1];for(let i=1;i<T.length;i++)if(L<=T[i][0]){const a=T[i-1],b=T[i];return a[1]+(b[1]-a[1])*(L-a[0])/(b[0]-a[0])}return T[T.length-1][1]}
 const BAL={th:[[1,5.6],[4,9.6],[5,15],[6,15.4],[8,12.6],[10,12.4],[12,12.2],[15,13.1],[18,13.8],[20,13.4]],grow:.3,cost:0,gap0:12,gapK:.4,gapMax:2.5,wmax:5,l3:5,bonk:1,g2:21,b2:19};
 function threat(L){const T=BAL.th;if(L<=T[0][0])return T[0][1];for(let i=1;i<T.length;i++)if(L<=T[i][0]){const a=T[i-1],b=T[i];return a[1]+(b[1]-a[1])*(L-a[0])/(b[0]-a[0])}return T[T.length-1][1]}
 class Sim{
- constructor(L,seed,arc,ev){
-  this.L=L;this.R=rng(seed*7919+L*131+17);this.ev=ev||(()=>{});this.arc=!!arc;
-  const nl=L<2?1:L<BAL.l3?2:3;this.nl=nl;
-  this.lx=nl===1?[200]:nl===2?[110,290]:[60,180,300];
-  this.side=nl===2?[1,-1]:nl===1?[1]:[1,1,1];
-  this.cm=1+BAL.cost*(L-1);
+ constructor(L,seed,arc,ev,big){
+  this.L=L;this.R=rng(seed*7919+L*131+17);this.ev=ev||(()=>{});this.arc=!!arc;this.big=!!big&&!arc;
+  const nS=L<2?1:L<BAL.l3?2:3;this.nS=nS;let nl,st;
+  if(this.big){/* Big board: a wider field (the camera follows the monarch) with more lanes */
+   nl=BIG.nl[nS-1];this.WW=Math.max(LW,nl*BIG.lw);const sp=this.WW/nl;
+   this.lx=[];for(let i=0;i<nl;i++)this.lx.push(Math.round((i+.5)*sp));this.side=new Array(nl).fill(1);
+   st=[this.WW/2,600];this.kp=[nl%2?Math.round(this.lx[nl>>1]-sp/2):this.WW/2,618]}
+  else{nl=nS;this.WW=LW;
+   this.lx=nl===1?[200]:nl===2?[110,290]:[60,180,300];
+   this.side=nl===2?[1,-1]:nl===1?[1]:[1,1,1];
+   st=nl===1?[310,600]:nl===2?[200,560]:[372,612];
+   this.kp=nl===1?[154,618]:nl===2?[200,618]:[125,618]}
+  this.nl=nl;this.cm=1+BAL.cost*(L-1);
   this.coins=this.cost(10)+(nl-1)*this.cost(8);this.t=0;this.over=0;this.earned=0;
-  const st=nl===1?[310,600]:nl===2?[200,560]:[372,612];
   this.king={x:st[0],y:st[1],cd:0,face:-1,sw:0,mv:0,stun:0,inv:0,kx:0,ky:0};
   this.keep={hp:100,max:100,lv:0,cd:0,flash:0};
-  this.kp=nl===1?[154,618]:nl===2?[200,618]:[125,618];
   this.en=[];this.coinsL=[];this.arrows=[];this.pads=[];this.towers=[];this.squads=new Array(nl).fill(null);this.walls=new Array(nl).fill(null);this.boulders=[];
   this.stage=0;this.id=0;this.dmg=new Array(nl).fill(0);this.bHits=0;
   for(let i=0;i<nl;i++)this.addPad('tower',i,1);
@@ -43,13 +52,17 @@ class Sim{
   else if(type==='fighters'){x=this.px(lane);y=SQUAD_Y;c=14}
   else{x=this.kp[0];y=this.kp[1];c=lv===1?24:45}
   const p={type,lane,lv:lv||1,x,y,cost:this.cost(c),paid:0,dwell:0,acc:0,born:this.t};this.pads.push(p);return p}
- buildWaves(){const L=this.L,R=this.R,W=this.arc?3:Math.min(BAL.wmax,4+Math.floor((L+1)/5));this.gap=this.arc?10:BAL.gap0-clamp((L-4)*BAL.gapK,0,BAL.gapMax);this.waves=[];
-  for(let w=0;w<W;w++){let b=threat(L)*(1+BAL.grow*w)*(this.arc?1.1:1);const sp=[];
+ buildWaves(){const L=this.L,R=this.R,Ws=this.arc?3:Math.min(BAL.wmax,4+Math.floor((L+1)/5)),big=this.big,W=big?Math.round(Ws*BIG.wm):Ws;this.gap=this.arc?10:BAL.gap0-clamp((L-4)*BAL.gapK,0,BAL.gapMax);this.waves=[];
+  /* Big: about twice the waves over more lanes; the same threat ramp stretched across them, scaled per lane */
+  const bm=big?curve(BIG.bk,L)*this.nl/this.nS:1;
+  for(let w=0;w<W;w++){const wn=big?w*(Ws-1)/(W-1):w;let b=threat(L)*(1+BAL.grow*wn)*(this.arc?1.1:1)*bm;const sp=[];
    const wt=[];let s=0;for(let i=0;i<this.nl;i++){const v=.2+R()*R();wt.push(v);s+=v}
    const lane=()=>{let r=R()*s;for(let i=0;i<this.nl;i++){r-=wt[i];if(r<=0)return i}return this.nl-1};
    let boulder=null;
-   if(L>=10&&(w===2||(L>=BAL.b2&&w===4))){boulder={lane:lane()};b-=5}
-   if(L>=8&&w===W-1){sp.push({dt:2+R()*3,lane:lane(),type:'giant'});b-=ET.giant.th*.8;if(L>=BAL.g2){sp.push({dt:5+R()*3,lane:lane(),type:'giant'});b-=ET.giant.th*.8}}
+   if(big){if(L>=10&&BIG.boul&&(w===3||w===W-3||(L>=BAL.b2&&w===W-5))){boulder={lane:lane()};b-=5}
+    if(L>=8&&(w===W-1||(BIG.giant&&w===W-4))){sp.push({dt:2+R()*3,lane:lane(),type:'giant'});b-=ET.giant.th*.8}}
+   else{if(L>=10&&(w===2||(L>=BAL.b2&&w===4))){boulder={lane:lane()};b-=5}
+   if(L>=8&&w===W-1){sp.push({dt:2+R()*3,lane:lane(),type:'giant'});b-=ET.giant.th*.8;if(L>=BAL.g2){sp.push({dt:5+R()*3,lane:lane(),type:'giant'});b-=ET.giant.th*.8}}}
    let guard=0;while(b>.5&&guard++<200){const r=R();let type='grunt';
     if(L>=5&&r<.1+Math.min(.12,L*.008)&&b>=2.5)type='brute';else if(L>=3&&r>.76-Math.min(.1,L*.006))type='runner';
     sp.push({dt:R()*7.5,lane:lane(),type});b-=ET[type].th}
@@ -85,7 +98,7 @@ class Sim{
   k.inv=Math.max(0,k.inv-dt);
   if(BAL.bonk&&k.inv<=0)for(const e of en){if(e.dead||e.b)continue;const dx=k.x-e.x,dy=k.y-e.y,d=Math.hypot(dx,dy)||1;if(d<e.r+9){const big=e.type==='giant'||e.type==='brute';k.stun=big?.75:.5;k.inv=k.stun+1.1;const ux=dx/d*.5,uy=Math.abs(dy/d)*.5+.8,ul=Math.hypot(ux,uy);k.kx=ux/ul*(big?260:190);k.ky=uy/ul*(big?260:190);this.ev('bonk',e);break}}
   if(k.stun>0){k.stun-=dt;mx=k.kx/KING_SP;my=k.ky/KING_SP;const f=Math.pow(.004,dt);k.kx*=f;k.ky*=f;ml=0;k.cd=Math.max(k.cd,.15)}
-  k.x=clamp(k.x+mx*KING_SP*dt,14,386);k.y=clamp(k.y+my*KING_SP*dt,86,650);k.mv=ml>.05?1:0;if(Math.abs(mx)>.1)k.face=mx<0?-1:1;
+  k.x=clamp(k.x+mx*KING_SP*dt,14,this.WW-14);k.y=clamp(k.y+my*KING_SP*dt,86,650);k.mv=ml>.05?1:0;if(Math.abs(mx)>.1)k.face=mx<0?-1:1;
   k.cd-=dt;k.sw=Math.max(0,k.sw-dt);
   if(k.cd<=0){let best=null,bd=1e9;for(const e of en){if(e.dead)continue;const d=Math.hypot(e.x-k.x,e.y-k.y)-e.r;if(d<KING_R&&d<bd){bd=d;best=e}}
    if(best){k.cd=.38;k.sw=.2;k.ang=Math.atan2(best.y-k.y,best.x-k.x);k.face=best.x<k.x?-1:1;this.hit(best,1,'king')}}
@@ -93,7 +106,7 @@ class Sim{
   for(const c of this.coinsL){c.t+=dt;const dx=k.x-c.x,dy=k.y-c.y,d=Math.hypot(dx,dy)||1;
    if(c.t>.25&&d<70)c.mag=true;
    if(c.mag){const v=Math.min(520,240+c.t*200);c.x+=dx/d*v*dt;c.y+=dy/d*v*dt;if(d<14){c.got=true;this.coins++;this.earned++;this.ev('coin',c)}}
-   else{c.x=clamp(c.x+c.vx*dt,10,390);c.y=clamp(c.y+c.vy*dt,60,660);const f=Math.pow(.02,dt);c.vx*=f;c.vy*=f}}
+   else{c.x=clamp(c.x+c.vx*dt,10,this.WW-10);c.y=clamp(c.y+c.vy*dt,60,660);const f=Math.pow(.02,dt);c.vx*=f;c.vy*=f}}
   this.coinsL=this.coinsL.filter(c=>!c.got);
   /* pads */
   for(const p of this.pads){if(Math.abs(k.x-p.x)<PAD&&Math.abs(k.y-p.y)<PAD){p.dwell+=dt;
@@ -106,7 +119,7 @@ class Sim{
    if(best){t.cd=s.cd;this.shoot(t.x,t.y-40,best,s.dmg)}}
   const kp=this.keep;kp.flash=Math.max(0,kp.flash-dt);
   if(kp.lv>0){kp.cd-=dt;if(kp.cd<=0){let best=null;for(const e of en){if(e.dead||e.y<510)continue;if(!best||e.y>best.y)best=e}
-    if(best){kp.cd=kp.lv>1?.42:.75;this.shoot(200,690,best,1)}}}
+    if(best){kp.cd=kp.lv>1?.42:.75;this.shoot(this.WW/2,690,best,1)}}}
   for(const a of this.arrows){a.t+=dt;if(!a.e.dead){a.tx=a.e.x;a.ty=a.e.y}if(a.t>=a.d){a.done=true;this.hit(a.e,a.dmg,'arrow')}}
   this.arrows=this.arrows.filter(a=>!a.done);
   /* boulders */
@@ -226,14 +239,14 @@ function drawPad(g,p,t,now,can){const a=clamp((now-p.born)/.35,0,1),s=a<1?.4+.6*
  coin(g,-9,11,4.6,0);label(g,String(p.cost-p.paid),5,11.5,13,can?'#fff':'#ffd6d6',INK,3);
  label(g,(p.type==='tower'&&p.lv>1?'Tower '+'★'.repeat(p.lv-1):p.type==='keep'?'Keep +':PADN[p.type]),0,31,11,c,INK,3);
  g.restore()}
-function field(nl,lx){return sprite(LW,LH,0,0,g=>{const R=rng(nl*99+5);
+function field(nl,lx,WW=LW){const ox=WW/2-200;return sprite(WW,LH,0,0,g=>{const R=rng(nl*99+5);const LW=WW;
  const gr=g.createLinearGradient(0,0,0,LH);gr.addColorStop(0,'#5fae4e');gr.addColorStop(1,'#79c25a');g.fillStyle=gr;g.fillRect(0,0,LW,LH);
- for(let i=0;i<70;i++){g.fillStyle=i%2?'rgba(255,255,255,.05)':'rgba(20,70,20,.07)';ell(g,R()*LW,R()*LH,18+R()*34,10+R()*16)}
+ for(let i=0;i<Math.round(70*WW/400);i++){g.fillStyle=i%2?'rgba(255,255,255,.05)':'rgba(20,70,20,.07)';ell(g,R()*LW,R()*LH,18+R()*34,10+R()*16)}
  /* roads */
  for(const x of lx){g.fillStyle='#b58a56';rr(g,x-29,-10,58,KEEPY+40,10);g.fill();g.fillStyle='#d4ab73';rr(g,x-25,-10,50,KEEPY+40,9);g.fill();
   for(let i=0;i<46;i++){g.fillStyle=i%3?'rgba(120,80,40,.16)':'rgba(255,240,200,.2)';ell(g,x-20+R()*40,R()*KEEPY,2+R()*5,1.5+R()*2.5)}}
  /* tufts, flowers, rocks off the roads */
- for(let i=0;i<120;i++){const x=R()*LW,y=60+R()*600;if(lx.some(l=>Math.abs(l-x)<36))continue;const k=R();
+ for(let i=0;i<Math.round(120*WW/400);i++){const x=R()*LW,y=60+R()*600;if(lx.some(l=>Math.abs(l-x)<36))continue;const k=R();
   if(k<.55){g.strokeStyle='#3f8f3a';g.lineWidth=1.6;g.lineCap='round';g.beginPath();g.moveTo(x-3,y);g.lineTo(x-4.5,y-6);g.moveTo(x,y);g.lineTo(x,y-8);g.moveTo(x+3,y);g.lineTo(x+4.5,y-6);g.stroke()}
   else if(k<.8){g.fillStyle=['#fff','#ffe08a','#ffb3d1'][i%3];for(let j=0;j<5;j++)dot(g,x+Math.cos(j*1.256)*2.6,y+Math.sin(j*1.256)*2.6,1.7);g.fillStyle='#ff9f1a';dot(g,x,y,1.4)}
   else{g.fillStyle='rgba(20,50,20,.22)';ell(g,x+1,y+3,7,3);g.fillStyle='#9aa3b2';ell(g,x,y,6,4.4);g.fillStyle='#c3cad6';ell(g,x-1.5,y-1.4,3,1.8)}}
@@ -242,7 +255,7 @@ function field(nl,lx){return sprite(LW,LH,0,0,g=>{const R=rng(nl*99+5);
  g.fillStyle='#8791a5';g.fillRect(0,wy,LW,LH-wy);g.fillStyle='#a9b2c3';g.fillRect(0,wy,LW,22);
  for(let x=-4;x<LW;x+=27){g.fillStyle='#a9b2c3';rr(g,x,wy-10,17,14,2);g.fill();g.fillStyle='#c3cad6';g.fillRect(x,wy-10,17,3)}
  for(let r=0;r<5;r++)for(let x=(r%2)*-16;x<LW;x+=32){g.strokeStyle='rgba(60,70,95,.35)';g.lineWidth=1.2;g.strokeRect(x,wy+22+r*16,32,16)}
- g.fillStyle='#6f7a90';rr(g,150,wy-4,100,LH-wy+10,6);g.fill();g.fillStyle='#b7bfce';rr(g,150,wy-6,96,LH-wy+10,6);g.fill();
+ g.translate(ox,0);g.fillStyle='#6f7a90';rr(g,150,wy-4,100,LH-wy+10,6);g.fill();g.fillStyle='#b7bfce';rr(g,150,wy-6,96,LH-wy+10,6);g.fill();
  for(let i=0;i<5;i++){g.fillStyle='#b7bfce';rr(g,150+i*20.4,wy-17,14,14,2);g.fill()}
  g.fillStyle='#4b2e16';g.beginPath();g.moveTo(180,LH);g.lineTo(180,wy+38);g.quadraticCurveTo(200,wy+14,220,wy+38);g.lineTo(220,LH);g.closePath();g.fill();
  g.strokeStyle='#2f1b0b';g.lineWidth=1.5;for(let i=1;i<4;i++){g.beginPath();g.moveTo(180+i*10,wy+30);g.lineTo(180+i*10,LH);g.stroke()}
@@ -250,33 +263,38 @@ function field(nl,lx){return sprite(LW,LH,0,0,g=>{const R=rng(nl*99+5);
 
 /* ---------- game ---------- */
 const King={
- Sim,ET,BAL,
- bestLine(){const s=store.get('kingStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level*2-1,20):store.get('kingLevel',1);this.tries=0;this.setup()},
+ Sim,ET,BAL,BIG,
+ sk(){return 'kingStars'+(AP.big&&AP.big()?'Big':'')},
+ bestLine(){const s=store.get(this.sk(),0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lk=this.big&&AP.lvKey?AP.lvKey('king'):'kingLevel';this.level=arc?Math.min(arc.level*2-1,20):store.get(this.lk,1);this.tries=0;this.setup()},
  setup(){const L=this.level;this.tries=(this.tries||0)+1;this.fx=new FX();this.t=0;this.shake=0;this.banner=null;this.endT=0;this.fly=[];this.combo=0;this.comboT=0;this.bump=0;this.shown=0;this.hurtT=0;this.hint=L===1&&!this.arc;
   this.joy={on:false,ox:0,oy:0,x:0,y:0};this.keys={};this.tags=[];
-  this.sim=new Sim(L,this.arc?1000+this.arc.round*13+((Math.random()*1e6)|0):this.tries,!!this.arc,(...a)=>this.onEv(...a));
+  this.sim=new Sim(L,this.arc?1000+this.arc.round*13+((Math.random()*1e6)|0):this.tries,!!this.arc,(...a)=>this.onEv(...a),this.big);
   this.shown=this.sim.coins;
-  if(!this.bg||this.bgN!==this.sim.nl){this.bg=field(this.sim.nl,this.sim.lx);this.bgN=this.sim.nl}
+  const bk=this.sim.nl+':'+this.sim.WW;if(!this.bg||this.bgN!==bk){this.bg=field(this.sim.nl,this.sim.lx,this.sim.WW);this.bgN=bk}
+  this.cam=this.camT();
   hud('Crown Control','Level '+L,'Wave 0/'+this.sim.W);dock(null)},
+ /* camera: Big boards are wider than the screen and pan sideways with the monarch */
+ camT(){const s=this.sim;return clamp(s.king.x-LW/2,0,s.WW-LW)},
+ wx(x,m){return clamp(x,m,this.sim.WW-m)},
  onEv(k,a,b){const s=this.sim,fx=this.fx;
   if(k==='hit'){fx.puff(a.x,a.y-2,'rgba(255,255,255,.9)',2,40,2.5);if(b==='king')sfx.tap()}
   else if(k==='die'){fx.puff(a.x,a.y,EC[a.type][0],6,60,5);fx.ring(a.x,a.y,a.r,'#fff',.6);sfx.pop(2);if(a.type==='giant'){this.shake=.4;fx.burst(a.x,a.y,[GOLD,'#fff',EC.giant[0]],26,220);fx.text(a.x,a.y-30,'Giant down!',GOLD,18)}}
   else if(k==='coin'){this.combo=this.comboT>0?Math.min(this.combo+1,16):0;this.comboT=.5;sfx.pop(this.combo);this.bump=.16;fx.puff(s.king.x,s.king.y-22,'rgba(255,220,90,.9)',1,20,3)}
   else if(k==='pay'){this.fly.push({x:s.king.x,y:s.king.y-18,p:a,t:0});sfx.tick()}
   else if(k==='build'){this.shake=.28;fx.ring(a.x,a.y,26,'#fff',.6);fx.ring(a.x,a.y,40,GOLD,.6);fx.burst(a.x,a.y-10,[GOLD,'#fff',PADC[a.type]],20,200);fx.puff(a.x,a.y+8,'rgba(255,255,255,.85)',10,70,7);
-   if(a.type==='wall'&&s.boulders.some(b=>b.lane===a.lane&&b.y>=WALL_Y))fx.text(clamp(s.lx[a.lane],110,290),WALL_Y-64,'Too late for this boulder!','#ffb347',15,2);
+   if(a.type==='wall'&&s.boulders.some(b=>b.lane===a.lane&&b.y>=WALL_Y))fx.text(this.wx(s.lx[a.lane],110),WALL_Y-64,'Too late for this boulder!','#ffb347',15,2);
    fx.text(a.x,a.y-46,a.type==='tower'?(a.lv>1?'Tower upgraded!':'Archer tower!'):a.type==='fighters'?'Squad hired!':a.type==='wall'?'Wall up!':'Keep fortified!','#fff',17,1.1);sfx.vroom();sfx.size();this.hint=false}
   else if(k==='wave'){this.banner={t:0,txt:a===s.W-1?'Final wave!':'Wave '+(a+1)};sfx.go();setPill(`Wave ${a+1}/${s.W}`,a===s.W-1)}
   else if(k==='bonk'){this.shake=Math.max(this.shake,.15);fx.puff(s.king.x,s.king.y,'rgba(255,255,255,.9)',6,80,4);fx.text(s.king.x,s.king.y-40,'Oof!','#ff9f9f',15,.7);sfx.nope&&sfx.nope()}
-  else if(k==='boulder'){fx.text(clamp(a.x,70,330),168,'Boulder! -40 if it lands','#ffb347',18,2.2);sfx.honk()}
+  else if(k==='boulder'){fx.text(this.wx(a.x,70),168,'Boulder! -40 if it lands','#ffb347',18,2.2);sfx.honk()}
   else if(k==='bash'){if(b===0){this.hurtT=.3;if(this.shake<.12)this.shake=.12;if(!this.nopeT||this.t-this.nopeT>.5){this.nopeT=this.t;sfx.nope()}fx.puff(a.x,KEEPY+12,'rgba(230,230,240,.9)',2,40,4)}else fx.puff(a.x,a.y+a.r,'rgba(255,255,255,.8)',1,30,3)}
   else if(k==='crash'){this.shake=.6;this.hurtT=.6;fx.burst(a.x,KEEPY+8,['#8a8f9c','#5b5f6b','#c3cad6'],30,260);fx.text(a.x,KEEPY-30,'-40','#ff5f6d',24,1.2);sfx.lose()}
   else if(k==='crumble'){fx.burst(a.x,a.y,['#8a8f9c','#5b5f6b','#c3cad6'],22,200);fx.text(a.x,a.y-26,'Boulder stopped!','#fff',16,1.1);sfx.park()}
   else if(k==='wallbreak'){fx.burst(s.lx[a.lane],a.y,['#96602f','#5c3518','#a56a34'],18,180);sfx.nope()}
   else if(k==='fall'){fx.puff(s.lx[a.lane],a.y-a.adv,'#9fd0ff',6,60,5)}
-  else if(k==='win'){fx.confetti();sfx.win()}
-  else if(k==='lose'){this.shake=.7;sfx.lose();for(let i=0;i<5;i++)fx.burst(40+i*80,KEEPY+20,['#8791a5','#c3cad6','#ff7f50'],14,220)}},
+  else if(k==='win'){const n=fx.p.length;fx.confetti();for(let i=n;i<fx.p.length;i++)fx.p[i].x+=this.cam;sfx.win()}
+  else if(k==='lose'){this.shake=.7;sfx.lose();const n=Math.round(s.WW/80);for(let i=0;i<n;i++)fx.burst(40+i*80,KEEPY+20,['#8791a5','#c3cad6','#ff7f50'],14,220)}},
  down(p){const j=this.joy;j.on=true;j.ox=j.x=p.x;j.oy=j.y=p.y},
  move(p){const j=this.joy;if(!j.on)return;j.x=p.x;j.y=p.y;const dx=j.x-j.ox,dy=j.y-j.oy,d=Math.hypot(dx,dy);if(d>46){j.ox=j.x-dx/d*46;j.oy=j.y-dy/d*46}},
  up(){this.joy.on=false},
@@ -284,6 +302,7 @@ const King={
  input(){const j=this.joy,K=this.keys;let mx=0,my=0;if(j.on){const dx=j.x-j.ox,dy=j.y-j.oy,d=Math.hypot(dx,dy);if(d>6){const m=Math.min(1,d/40);mx=dx/d*m;my=dy/d*m}}
   if(K.l)mx-=1;if(K.r)mx+=1;if(K.u)my-=1;if(K.d)my+=1;return[mx,my]},
  update(dt){if(!this.sim||!(dt>0))return;this.t+=dt;const s=this.sim;this.fx.update(dt);this.shake=Math.max(0,this.shake-dt);this.comboT-=dt;this.bump=Math.max(0,this.bump-dt);this.hurtT=Math.max(0,this.hurtT-dt);
+  this.cam=lerp(this.cam,this.camT(),Math.min(1,dt*7));
   if(this.banner){this.banner.t+=dt;if(this.banner.t>2.1)this.banner=null}
   for(const f of this.fly)f.t+=dt*4.5;this.fly=this.fly.filter(f=>f.t<1);
   this.shown=lerp(this.shown,s.coins,Math.min(1,dt*14));
@@ -292,19 +311,20 @@ const King={
   else{this.endT+=dt;if(this.endT>1.5&&!this.ended){this.ended=true;this.finish()}}},
  finish(){const s=this.sim,win=s.over>0,hp=s.keep.hp/s.keep.max;this.ended=false;this.endT=-1e9;
   if(this.arc){AP.arcade.end(win,win?70+Math.round(hp*110):0);return}
-  if(win){const stars=hp>=.8?3:hp>=.4?2:1;store.set('kingStars',Math.max(stars,store.get('kingStars',0)));this.level++;store.set('kingLevel',this.level);this.tries=0;
+  if(win){const stars=hp>=.8?3:hp>=.4?2:1;store.set(this.sk(),Math.max(stars,store.get(this.sk(),0)));this.level++;store.set(this.lk,this.level);this.tries=0;
    modal({title:'The keep stands!',stars,text:`All ${s.W} waves beaten with the keep at ${Math.round(hp*100)}% and ${s.earned} coins collected.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}
-  else{let w=0;for(let i=1;i<s.nl;i++)if(s.dmg[i]>s.dmg[w])w=i;const nm=s.nl===1?'the road':'the '+(s.nl===2?['left','right']:['left','middle','right'])[w]+' lane',bare=!s.squads[w]&&!s.walls[w];
+  else{let w=0;for(let i=1;i<s.nl;i++)if(s.dmg[i]>s.dmg[w])w=i;const LN={2:['left','right'],3:['left','middle','right'],4:['far left','left','right','far right'],5:['far left','left','middle','right','far right']},nm=s.nl===1?'the road':'the '+LN[s.nl][w]+' lane',bare=!s.squads[w]&&!s.walls[w];
    let why=s.dmg[w]>0?` Most of the damage came down ${nm}${bare?', which had no squad or wall':''}.`:'';if(s.bHits)why+=` ${s.bHits>1?s.bHits+' boulders':'A boulder'} landed for ${40*s.bHits}: a wall or squad stops one while you slay its pushers.`;
    why+=s.coins>=8?` You still had ${s.coins} coins unspent: stand on a pad to pour them in.`:' Squads and walls hold the lanes you cannot reach.';
    modal({title:'The keep has fallen',text:`Overrun on wave ${s.wi+1} of ${s.W}.${why}`,btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}},
  draw(g){const s=this.sim;if(!s)return;const t=this.t,k=s.king;
   g.save();if(this.shake>0){const m=this.shake*14;g.translate(rand(-m,m),rand(-m,m))}
+  const cam=this.cam;g.translate(-cam,0);
   blit(g,this.bg,0,0);
   /* king reach */
   g.strokeStyle='rgba(255,255,255,.2)';g.lineWidth=1.5;g.setLineDash([4,6]);g.lineDashOffset=-t*10;g.beginPath();g.ellipse(k.x,k.y+6,KING_R,KING_R*.9,0,0,TAU);g.stroke();g.setLineDash([]);
   for(const tw of s.towers){g.fillStyle='rgba(255,224,138,.1)';dot(g,tw.x,tw.y,TW[tw.lv].range);g.strokeStyle='rgba(255,224,138,.35)';g.lineWidth=1.5;g.beginPath();g.arc(tw.x,tw.y,TW[tw.lv].range,0,TAU);g.stroke()}
-  for(const p of s.pads)if(p.type==='tower'&&p.lv===1){g.strokeStyle='rgba(255,224,138,.5)';g.lineWidth=1.5;g.setLineDash([5,7]);g.beginPath();g.arc(p.x,TOWER_Y,TW[1].range,0,TAU);g.stroke();g.setLineDash([]);if(this.hint)label(g,'archers cover this circle',clamp(p.x,90,310),TOWER_Y-TW[1].range-10,11,'#ffe08a',INK,3)}
+  for(const p of s.pads)if(p.type==='tower'&&p.lv===1){g.strokeStyle='rgba(255,224,138,.5)';g.lineWidth=1.5;g.setLineDash([5,7]);g.beginPath();g.arc(p.x,TOWER_Y,TW[1].range,0,TAU);g.stroke();g.setLineDash([]);if(this.hint)label(g,'archers cover this circle',this.wx(p.x,90),TOWER_Y-TW[1].range-10,11,'#ffe08a',INK,3)}
   for(const p of s.pads)drawPad(g,p,t,s.t,s.coins>=p.cost-p.paid);
   /* coins on the ground */
   for(const c of s.coinsL){const h=c.t<.3?Math.sin(c.t/.3*Math.PI)*10:0;g.fillStyle='rgba(20,40,20,.25)';ell(g,c.x,c.y+5,4,1.8);coin(g,c.x,c.y-h,4.6,c.t*7+c.x)}
@@ -328,13 +348,14 @@ const King={
   /* coins pouring into a pad */
   for(const f of this.fly){const u=f.t,x=lerp(f.x,f.p.x,u),y=lerp(f.y,f.p.y,u)-Math.sin(u*Math.PI)*22;coin(g,x,y,4.4,u*9)}
   /* keep archers and banner */
-  const kp=s.keep;if(kp.lv>0){for(let i=0;i<kp.lv*2;i++){const x=[168,232,112,288][i],y=KEEPY+6;g.fillStyle='#2ea55a';rr(g,x-5,y-6,10,10,4);g.fill();g.fillStyle='#ffd9b0';dot(g,x,y-10,4.4);g.fillStyle='#1f7a40';g.beginPath();g.arc(x,y-11,4.6,Math.PI,TAU);g.fill()}}
-  g.strokeStyle='#5c3518';g.lineWidth=2.4;g.beginPath();g.moveTo(200,KEEPY+2);g.lineTo(200,KEEPY-28);g.stroke();g.fillStyle=kp.lv>1?GOLD:kp.lv?'#ff7f50':'#3d6df2';g.beginPath();g.moveTo(201,KEEPY-28);g.quadraticCurveTo(212,KEEPY-26+Math.sin(t*5)*2,222,KEEPY-22+Math.sin(t*5+1)*2);g.quadraticCurveTo(212,KEEPY-18,201,KEEPY-16);g.closePath();g.fill();
-  if(kp.flash>0){g.fillStyle=`rgba(255,80,80,${kp.flash*.9})`;g.fillRect(0,KEEPY+4,LW,LH-KEEPY)}
-  for(const q of this.tags){const hw=q[0].length*3.1+7,x=clamp(q[1]-q[4]*30,hw+3,LW-hw-3);g.fillStyle='rgba(43,29,58,.82)';rr(g,x-hw,q[2]-9,hw*2,18,9);g.fill();label(g,q[0],x,q[2]+.5,11,q[3],INK,2)}
+  const kp=s.keep;if(kp.lv>0){for(let i=0;i<kp.lv*2;i++){const x=[168,232,112,288][i]+s.WW/2-200,y=KEEPY+6;g.fillStyle='#2ea55a';rr(g,x-5,y-6,10,10,4);g.fill();g.fillStyle='#ffd9b0';dot(g,x,y-10,4.4);g.fillStyle='#1f7a40';g.beginPath();g.arc(x,y-11,4.6,Math.PI,TAU);g.fill()}}
+  g.strokeStyle='#5c3518';g.lineWidth=2.4;g.beginPath();g.save();g.translate(s.WW/2-200,0);g.moveTo(200,KEEPY+2);g.lineTo(200,KEEPY-28);g.stroke();g.fillStyle=kp.lv>1?GOLD:kp.lv?'#ff7f50':'#3d6df2';g.beginPath();g.moveTo(201,KEEPY-28);g.quadraticCurveTo(212,KEEPY-26+Math.sin(t*5)*2,222,KEEPY-22+Math.sin(t*5+1)*2);g.quadraticCurveTo(212,KEEPY-18,201,KEEPY-16);g.closePath();g.fill();g.restore();
+  if(kp.flash>0){g.fillStyle=`rgba(255,80,80,${kp.flash*.9})`;g.fillRect(0,KEEPY+4,s.WW,LH-KEEPY)}
+  for(const q of this.tags){const hw=q[0].length*3.1+7,x=clamp(q[1]-q[4]*30,cam+hw+3,cam+LW-hw-3);g.fillStyle='rgba(43,29,58,.82)';rr(g,x-hw,q[2]-9,hw*2,18,9);g.fill();label(g,q[0],x,q[2]+.5,11,q[3],INK,2)}
   if(k.stun>0)for(let i=0;i<3;i++){const a=t*9+i*TAU/3;label(g,'★',k.x+Math.cos(a)*11,k.y-30+Math.sin(a)*4,10,GOLD,INK,2)}
   this.fx.draw(g);
   g.restore();
+  if(s.WW>LW)this.drawEdges(g,cam);
   /* keep health bar */
   const hw=250,hx=75,hy=LH-34,hp=clamp(kp.hp/kp.max,0,1);
   g.fillStyle='rgba(43,29,58,.85)';rr(g,hx-4,hy-4,hw+8,24,12);g.fill();g.fillStyle='#4a3560';rr(g,hx,hy,hw,16,8);g.fill();
@@ -348,10 +369,24 @@ const King={
   /* wave banner */
   if(this.banner){const b=this.banner,u=b.t,a=u<.25?u/.25:u>1.7?Math.max(0,(2.1-u)/.4):1,sc=u<.25?1.5-.5*a:1;g.globalAlpha=a;g.fillStyle='rgba(43,29,58,.72)';g.fillRect(0,196,LW,62);g.fillStyle=GOLD;g.fillRect(0,196,LW,3);g.fillRect(0,255,LW,3);label(g,b.txt,200,228,34*sc,b.txt[0]==='F'?'#ff7f50':'#fff',INK,6);g.globalAlpha=1}
   /* first-level coaching */
-  if(this.hint&&s.pads.length){const p=s.pads[0],b=Math.sin(t*5)*4;label(g,'Drag to walk. Stand on the pad to pay for a tower.',200,128,15,'#fff',INK,4);g.fillStyle='#fff';g.strokeStyle=INK;g.lineWidth=2;g.beginPath();g.moveTo(p.x,p.y-30+b);g.lineTo(p.x-9,p.y-44+b);g.lineTo(p.x+9,p.y-44+b);g.closePath();g.fill();g.stroke()}
+  if(this.hint&&s.pads.length){const p=s.pads[0],b=Math.sin(t*5)*4,px=p.x-cam;label(g,'Drag to walk. Stand on the pad to pay for a tower.',200,128,15,'#fff',INK,4);g.fillStyle='#fff';g.strokeStyle=INK;g.lineWidth=2;g.beginPath();g.moveTo(px,p.y-30+b);g.lineTo(px-9,p.y-44+b);g.lineTo(px+9,p.y-44+b);g.closePath();g.fill();g.stroke()}
   /* joystick */
   const j=this.joy;if(j.on&&!s.over){g.fillStyle='rgba(255,255,255,.14)';dot(g,j.ox,j.oy,46);g.strokeStyle='rgba(255,255,255,.5)';g.lineWidth=2;g.beginPath();g.arc(j.ox,j.oy,46,0,TAU);g.stroke();g.fillStyle='rgba(255,255,255,.6)';dot(g,j.x,j.y,17)}
  },
+ /* Big boards: a strip map of the whole field, and edge arrows for lanes under attack off screen */
+ drawEdges(g,cam){const s=this.sim,t=this.t,mx=272,my=74,mw=118,mh=20,sc=mw/s.WW,ys=mh/KEEPY;
+  g.fillStyle='rgba(43,29,58,.82)';rr(g,mx-4,my-4,mw+8,mh+8,7);g.fill();
+  for(const x of s.lx){g.fillStyle='rgba(212,171,115,.55)';g.fillRect(mx+x*sc-2,my,4,mh)}
+  g.strokeStyle='rgba(255,255,255,.75)';g.lineWidth=1.2;g.strokeRect(mx+cam*sc,my-1,LW*sc,mh+2);
+  for(const e of s.en){g.fillStyle=e.type==='giant'?'#ff7f50':'#ff5f6d';g.fillRect(mx+e.x*sc-1,my+clamp(e.y,0,KEEPY)*ys-1,e.type==='giant'?3.5:2.2,e.type==='giant'?3.5:2.2)}
+  for(const b of s.boulders){g.fillStyle='#c3cad6';dot(g,mx+b.x*sc,my+clamp(b.y,0,KEEPY)*ys,2.4)}
+  g.fillStyle='#ffc312';dot(g,mx+s.king.x*sc,my+clamp(s.king.y,0,KEEPY)*ys,2.6);
+  for(let l=0;l<s.nl;l++){const x=s.lx[l];if(x>cam-12&&x<cam+LW+12)continue;let n=0,lo=0;
+   for(const e of s.en)if(e.lane===l){n++;lo=Math.max(lo,e.y)}for(const b of s.boulders)if(b.lane===l){n++;lo=Math.max(lo,b.y+20)}
+   if(!n)continue;const left=x<cam,ex=left?14:LW-14,ey=clamp(lo,130,640),hot=lo>WALL_Y,c=hot?'#ff5f6d':'#ffb347',pu=hot?1+Math.sin(t*10)*.12:1;
+   g.save();g.translate(ex,ey);g.scale(pu,pu);g.fillStyle='rgba(43,29,58,.85)';g.beginPath();g.moveTo(left?-10:10,0);g.lineTo(left?6:-6,-15);g.lineTo(left?6:-6,15);g.closePath();g.fill();
+   g.fillStyle=c;g.beginPath();g.moveTo(left?-6:6,0);g.lineTo(left?4:-4,-10);g.lineTo(left?4:-4,10);g.closePath();g.fill();g.restore();
+   label(g,String(n),left?ex+18:ex-18,ey,13,c,INK,3)}},
  art(g,t){const gr=g.createLinearGradient(0,0,0,180);gr.addColorStop(0,'#5fae4e');gr.addColorStop(1,'#79c25a');g.fillStyle=gr;g.fillRect(0,0,320,180);
   g.fillStyle='#b58a56';g.fillRect(96,0,68,180);g.fillStyle='#d4ab73';g.fillRect(101,0,58,180);
   g.fillStyle='#a9b2c3';g.fillRect(0,160,320,20);for(let x=-4;x<320;x+=27){rr(g,x,151,17,12,2);g.fill()}
@@ -369,5 +404,5 @@ const King={
   if(pay>0&&!built){const f=(t*5)%1;coin(g,lerp(kx,262,f),lerp(ky-18,92,f)-Math.sin(f*Math.PI)*16,4,f*9)}
  }
 };
-AP.register('king',King,{title:'Crown Control',blurb:'Drag to run your little monarch around the battlefield (arrow keys work too). They fight whatever is close, scoop up coins, and pour them into the dotted pads to raise towers, squads and walls. Hold every lane until the last wave.'});
+AP.register('king',King,{big:true,title:'Crown Control',blurb:'Drag to run your little monarch around the battlefield (arrow keys work too). They fight whatever is close, scoop up coins, and pour them into the dotted pads to raise towers, squads and walls. Hold every lane until the last wave.'});
 })();

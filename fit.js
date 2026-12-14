@@ -1,5 +1,5 @@
 'use strict';
-/* FIT HAPPENS: drag jelly pieces onto an 8x8 tray. Full rows and columns melt away; free every star before the pieces run out. */
+/* FIT HAPPENS: drag jelly pieces onto an 8x8 tray (10x10 in Big mode). Full rows and columns melt away; free every star before the pieces run out. */
 (()=>{
 const{LW,TAU,rand,clamp,lerp,smooth,store,shade,rr,dot,label,sprite,blit,sfx,FX,modal,closeModal,hud,setSub,setPill,dock,dockSet}=AP;
 
@@ -31,28 +31,30 @@ for(const id in SHAPES){const rows=SHAPES[id].split('/'),cells=[],m=[];rows.forE
 const SMALL='abcdefghij',MED='klmnopqrstuvwx',AWK='yzABCDEFG',BIG=['E','y','z','A','D'];
 
 /* ================= rules, on bit rows =================
-   A board is four arrays of 8 row masks (bit x = column x): F filled, S stone (never clears), K iced (the first clear
+   A board is four arrays of N row masks (bit x = column x): F filled, S stone (never clears), K iced (the first clear
    only cracks the ice), G star. S, K and G are always inside F. */
+/* board side: 8 in Small, 10 in Big (set by setN before a level starts) */
+let N=8,FULL=255;function setN(n){N=n;FULL=(1<<n)-1}
 const pc=v=>{v=v-((v>>1)&0x55555555);v=(v&0x33333333)+((v>>2)&0x33333333);return(((v+(v>>4))&0x0F0F0F0F)*0x01010101)>>>24};
-function fits(st,p,x,y){if(x<0||y<0||x+p.w>8||y+p.h>8)return false;for(let r=0;r<p.h;r++)if(st.F[y+r]&(p.m[r]<<x))return false;return true}
-function anyFit(st,p){for(let y=0;y<=8-p.h;y++)for(let x=0;x<=8-p.w;x++){let ok=1;for(let r=0;r<p.h;r++)if(st.F[y+r]&(p.m[r]<<x)){ok=0;break}if(ok)return true}return false}
-function spots(st,p){const o=[];for(let y=0;y<=8-p.h;y++)for(let x=0;x<=8-p.w;x++){let ok=1;for(let r=0;r<p.h;r++)if(st.F[y+r]&(p.m[r]<<x)){ok=0;break}if(ok)o.push(x,y)}return o}
+function fits(st,p,x,y){if(x<0||y<0||x+p.w>N||y+p.h>N)return false;for(let r=0;r<p.h;r++)if(st.F[y+r]&(p.m[r]<<x))return false;return true}
+function anyFit(st,p){for(let y=0;y<=N-p.h;y++)for(let x=0;x<=N-p.w;x++){let ok=1;for(let r=0;r<p.h;r++)if(st.F[y+r]&(p.m[r]<<x)){ok=0;break}if(ok)return true}return false}
+function spots(st,p){const o=[];for(let y=0;y<=N-p.h;y++)for(let x=0;x<=N-p.w;x++){let ok=1;for(let r=0;r<p.h;r++)if(st.F[y+r]&(p.m[r]<<x)){ok=0;break}if(ok)o.push(x,y)}return o}
 /* drop piece p at (x,y): returns the new board and what cleared (rows/cols masks, stars freed, ice cracked, cells removed) */
 function place(st,p,x,y){const F=st.F.slice();for(let r=0;r<p.h;r++)F[y+r]|=p.m[r]<<x;
- let cm=255,rm=0;for(let r=0;r<8;r++){cm&=F[r];if(F[r]===255)rm|=1<<r}
+ let cm=FULL,rm=0;for(let r=0;r<N;r++){cm&=F[r];if(F[r]===FULL)rm|=1<<r}
  const res={rows:rm,cols:cm,lines:pc(rm)+pc(cm),gems:0,ice:0,rem:null};
  if(!rm&&!cm)return{st:{F,S:st.S,K:st.K,G:st.G},res};
- const K=st.K.slice(),G=st.G.slice(),rem=[0,0,0,0,0,0,0,0];
- for(let r=0;r<8;r++){const C=((rm>>r)&1?255:0)|cm;if(!C)continue;const rv=C&~st.S[r]&~st.K[r];res.ice+=pc(C&st.K[r]);K[r]&=~C;F[r]&=~rv;res.gems+=pc(G[r]&rv);G[r]&=~rv;rem[r]=rv}
+ const K=st.K.slice(),G=st.G.slice(),rem=new Array(N).fill(0);
+ for(let r=0;r<N;r++){const C=((rm>>r)&1?FULL:0)|cm;if(!C)continue;const rv=C&~st.S[r]&~st.K[r];res.ice+=pc(C&st.K[r]);K[r]&=~C;F[r]&=~rv;res.gems+=pc(G[r]&rv);G[r]&=~rv;rem[r]=rv}
  res.rem=rem;return{st:{F,S:st.S,K,G},res}}
-function gemsLeft(st){let n=0;for(let r=0;r<8;r++)n+=pc(st.G[r]);return n}
+function gemsLeft(st){let n=0;for(let r=0;r<N;r++)n+=pc(st.G[r]);return n}
 function stKey(st){return st.F.join(',')+'|'+st.K.join(',')+'|'+st.G.join(',')}
 /* board quality for the bots and the level solver: stars left and how close each is to a clear, plus room to move */
-function evalSt(st){const F=st.F;let cnt=[0,0,0,0,0,0,0,0],holes=0,rough=0,emp=0;
- for(let r=0;r<8;r++){const v=F[r];emp+=8-pc(v);for(let c=0;c<8;c++)if(v>>c&1)cnt[c]++;
-  const e=~v&255,up=r?F[r-1]:255,dn=r<7?F[r+1]:255;holes+=pc(e&up&dn&((v<<1|1)&255)&(v>>1|128));const w=(v<<1)|0x201;rough+=pc((w^(w>>1))&0x1FF)}
- for(let c=0;c<8;c++){let pv=1;for(let r=0;r<8;r++){const b=F[r]>>c&1;if(b!==pv)rough++;pv=b}if(pv!==1)rough++}
- let gl=0,gd=0;for(let r=0;r<8;r++){const g=st.G[r];if(!g)continue;for(let c=0;c<8;c++)if(g>>c&1){gl++;const re=8-pc(F[r]),ce=8-cnt[c];gd+=Math.min(re,ce)+(st.K[r]>>c&1?5:0)}}
+function evalSt(st){const F=st.F;let cnt=new Array(N).fill(0),holes=0,rough=0,emp=0;
+ for(let r=0;r<N;r++){const v=F[r];emp+=N-pc(v);for(let c=0;c<N;c++)if(v>>c&1)cnt[c]++;
+  const e=~v&FULL,up=r?F[r-1]:FULL,dn=r<N-1?F[r+1]:FULL;holes+=pc(e&up&dn&((v<<1|1)&FULL)&(v>>1|(1<<(N-1))));const w=(v<<1)|(1<<(N+1))|1;rough+=pc((w^(w>>1))&((1<<(N+1))-1))}
+ for(let c=0;c<N;c++){let pv=1;for(let r=0;r<N;r++){const b=F[r]>>c&1;if(b!==pv)rough++;pv=b}if(pv!==1)rough++}
+ let gl=0,gd=0;for(let r=0;r<N;r++){const g=st.G[r];if(!g)continue;for(let c=0;c<N;c++)if(g>>c&1){gl++;const re=N-pc(F[r]),ce=N-cnt[c];gd+=Math.min(re,ce)+(st.K[r]>>c&1?5:0)}}
  let big=0;for(const id of BIG)if(anyFit(st,P[id]))big++;
  return -gl*400-gd*22-holes*16-rough*2.2+big*14+emp*1.2}
 
@@ -63,6 +65,41 @@ function evalSt(st){const F=st.F;let cnt=[0,0,0,0,0,0,0,0],holes=0,rough=0,emp=0
 function cfgOf(L){const u=clamp((L-1)/19,0,1);
  return{gems:[1,2,2,3,3,3,3,4,4,4,4,4,5,5,5,5,5,6,6,6][Math.min(L,20)-1],dens:lerp(.2,.42,u),awk:L<3?0:lerp(.06,.3,clamp((L-3)/17,0,1)),small:lerp(.5,.22,u),
   ice:L<7?0:Math.min(6,2+Math.floor((L-7)/3)),iceGems:L<12?0:L<17?1:2,stones:L<10?0:L<15?2:4,preview:L>=6,undo:L<10?2:1}}
+/* Big boards (10x10): more stars, more pieces, the same curve by level number */
+function cfgOfB(L){const c=cfgOf(L);
+ return{...c,dens:L<3?.12:L<5?.18:c.dens,awk:L>=17?c.awk*.7:c.awk,gems:[3,4,5,6,6,7,7,7,8,8,8,8,9,9,9,10,10,10,10,10][Math.min(L,20)-1],ice:c.ice?Math.round(c.ice*1.6):0,iceGems:c.iceGems?c.iceGems+1:0,stones:c.stones?c.stones+2:0}}
+const LVB=/*BAKEB*/[
+{b:'...c..C.....Cc..cc....cc..cc....ccCccc..............................................................',q:'cjueeufqsacpxbapojmsd',B:18,s:10,p:"182203063365558440680850700901"},
+{b:'E...gg...ee...gG...ee...Gg...ee........E............................................................',q:'ogjsabjmvettucbfxfhjxiefwipqefujqpfj',B:31,s:10,p:"010270161521460332612782843971"},
+{b:'.......................aaAa......addA......dddd......DDdd......aDda......aaaa.......................',q:'jceoeaqicgnlrwgjbmihvgfukhetgiphqweiggxvcrupcifpbEh',B:46,s:9,p:"038140290330551480858650768"},
+{b:'.d.B..b.d.Dd.b..B.dd..Bb..bb.............aaaaaaAA...................................................',q:'jrrcwiuqbieajeuhroecFzhaeDcjbx',B:26,s:11,p:"041128225482303527723821614;71920"},
+{b:'...eeEe....b.eeee.B..Beeeeeeb...aaAaaa....Aa..aa.....a..A...........................................',q:'fiaErsmdknduklbFirhhkqldwfsxwilwoabkfim',B:36,s:14,p:"082103202347552445832744682904:51;78=84<50"},
+{b:'.dD....dD..CbffffBc..Cc.dD.cc...c.dd.c......dd......e....e....e....E................................',q:'dfavwdexcfvsaedDfplFoCbfqndpBffmspGaqrvlbfdkb',B:40,s:14,p:"030168274557348416754613818;83978:76>09<24"},
+{b:'aa.gGgg.aa.aA.gg.aa...A....a......bB........bb.......dddd......Dkkd................g..g......n..G...',q:'eheuvvmhojkxEcdascohpivfdgufxlmDDmghiikvtw',B:39,s:14,p:"152057231414316541647718803:20;47978>09=98"},
+{b:'.e......E..Ee....ee...ea..al....aaddaA......Dd......Ffkdff.....f..F......f..f......m..f......F..f...',q:'keivBvfArgemgkjeefecjgcsfbeuofwdb',B:30,s:15,p:"230004176464350578872686726941;47:15<18>02=00"},
+{b:'..d....D...Dd....dd.....ff........fF....cf......Fcmf..CC..ff....cc......E.jc.e...bb....bi...b....b..',q:'eegrbvqCbusslGswCbgdqhxwmremwuuqn',B:29,s:13,p:"224074163372502423732606809:23;13910<72"},
+{b:'....ha.......afFh....ibBFf#bB.nm.Bbbb.fgG...b#...g...f##F.....ff..fF................................',q:'tblksxwstedkhankjbvAnqilvgkdfl',B:26,s:22,p:"256036139423504300727863684933:36;50=44>41<75A32@08?23C15D82B63F01"},
+{b:'gGg....#ggghah..#Aag..hf..fa..ff.F..#.Ff..........b........BBjC#..cccbi........b....................',q:'dlolAezgwzjzdvAuxkfacmcr',B:20,s:17,p:"143255015585440323651873701992:88;75>33<03=07A09@04"},
+{b:'..C....c......B#.....bbbbibbB....B..b......jcc#......#CJc......i..B....bbibbbIb.....#i......c....c..',q:'eknggopkCcChsihslwprukrmlqjcegldirFqwbBxtv',B:37,s:28,p:"000282130568361438622746873;31925:06<60=23>21@44?67A15B76D65C15G05E65F04H96J27I63K45"},
+{b:'....aa........aa......dkahdD.....dccD......Kj##.......#j......daCcad...Dda..Akd..#aa..haK...A....a..',q:'pwqdrdqdnmlrvzpfvohbhtopgbanwj',B:27,s:25,p:"061112210315448560863611704;73927:96<37>37=04A66?38@64B67D87C85E30F50G23H78"},
+{b:'...........gngnggGg.............aaKD#a.....AkK#......#kdA.....a#dDaa.............Ggnngggg...........',q:'urxusmrgehrAplwnFuzalbfrnpxqjA',B:25,s:19,p:"003173206404375525893603773;32987:13=01<70>46?81@08A01C53"},
+{b:'......................cCCcjc...c.#..d.C.#f.D..d.f##fm....fm#Jc..gG..jj...ggnG.....#N..gg....gg..gG..',q:'bwmeumjGsmdwuxvahbAhmtvxdarCbz',B:25,s:22,p:"181200026455587330635707871:60;65986=73>60<68@48A08?03C58D76B65F01"},
+{b:'..G.kkF.....##..Ff.....G........Mmg#....Hhlfnaa...Aaefnaa.....mf#G.......g........Gg..##....g.ddf...',q:'jgADxuvtgwsiwscrifEitBctlDhvavhku',B:28,s:17,p:"207111062456541372802753650983;24:74>54=64<82@42A12"},
+{b:'....................dIDd..d#i#.BDdk#dkb....#mFD......aaa#..............i#....Ib..icffffcB..Cc.mM.cj.',q:'tAejksfvacntfitBnabikApCDikpdauvochsGqnvovdpuAykbvu',B:48,s:22,p:"150240004300437502683713874907;85:64=61<68>14?77@07A39D09B69C75F78"},
+{b:'...........#..a#.k...cf.H#Dddg.CAhae....eeNnn.....lEggG......jhaaE.....Cm.#eddd#.c..#L.d............',q:'kfusxuxnrwitCrnupoGfeuvnampsciGgC',B:28,s:25,p:"118210002453528312782664875906:88;14>84=58<54@40A45?43D01C34B73F03G04E32H08"},
+{b:'..#ccjJc....gG..nn...#n#..gGg..ggg..ggG......................Ggn..gNn..Ggn..#n#...Ng..ng....cCjCc#..',q:'qlttgleqBpGeoAfgezgbGehfoxwimECFkmFuifmetkEbFGjj',B:43,s:25,p:"024106246474594336778625835:41954;23<26>55=01?18A62@05B58C70D15G80F55E44I74"},
+{b:'..#dDdkd....Akb#dH....am#fFa.....ffMf..........................Fmfm.....Aff#mh....AD#ida....ddkkK#..',q:'BmeoxunCmFbBchnwAmAfbFwGcFtGzjevgiljfjxpfvuryuDE',B:43,s:20,p:"004111201334463524653721881908:89;76<38=84>42A73?61@74D70C77"},
+{b:'...b..b.....bb..Bb...bIb..iib..#......L.#EnN..gne##lnG..gGe#.e......#..bBb..bib...Bb..ii.....B..i...',q:'BlpDzibcukBCeiwfqmoufjvkucntEsvlr',B:30,s:16,p:"023226154432563317620765842;23955:70<01>81=88?74"},
+{b:'....aa.....eeA#hae#.le..hA..eenN......#gG........G.jjc..CcC....c..c.....l#eeeE.....eL#l......L#ll...',q:'qmmneguzqklmrilblfqkChpApaerwvmosubk',B:32,s:25,p:"105243008385445588753674844:32910;45<13=43>62A06?14@33D72B32C60E12G30F33I38"},
+{b:'.....................cc....#c..Cc....#c.LeA....aee#fhc..chmLff#....HffAj#j..jAChaa......AAf#m....fhm',q:'xhhcepbxEswzrGawgvpCppDvrccGtiwbnGofbCrllqoxkGblfBw',B:47,s:26,p:"147234053492570314700674834;94913:20>64<38=50A67@03?53C16B45D75F72G46E48I78H50"},
+{b:'...........ffJjjcFm..dE#..cL#.Dk#b..bbdD.d......k..D......k.dKbb..i#dd.#ec..#eD..fmCjjcff...........',q:'tlxsBFkDBkgnfDlouvgdhtkeprrjwCexpAxA',B:32,s:32,p:"042245101470500333619704873930:25;10<32=77>10A51@53?14C63D64B07F09E26G72I03J01H10L33M13K27N77P36"},
+{b:'........a........AAa...fm..c#i..mf...Hii.ek#Dd.l#ee#E.dD#ke.bbA...fm..I#j..ff...aaH........A........',q:'glnEauEnetqhAeawvwsCBfgpotvlvsncpxvutpFGxg',B:37,s:22,p:"110210018377470537650877766;27:47986=86>04<36?63A02@15B07C27D00E84"},
+{b:'......Gjje...#bnGcJe...Bb#G....e..bNc....Le.#......eE.b......e..ig#......iigg......bBg##jl......nCcl',q:'xlrnBegqnenGtwFkmwwDgdoqipwyjohCylAizrDcoqhgk',B:41,s:22,p:"063207120462365585800772601;61927:24=21<10>38?54A07@03B12C73D54E30"},
+{b:'...........mf.ah.FM.I#Ff..ffbib..n..G..B#..G..g..##..n..g..#b..n..n..bibmf..fF#I.ff.aA.mf...........',q:'lvhwqpoyxrhbxgrdpesqCfehcormwfkpvgveinGiaqgof',B:40,s:25,p:"242112083462343570813673759;47:42921>51=56<15A01?40@54D37C10B44G47F75E81H84"},
+{b:'.G......b..ha#AA#ci..h...acg...g.....nGj.....el.GJ.....eE.g#.g.....Gn#.H...hcg...hh#aa#cI..g......b.',q:'jpngDhriCvtinrunCdejteby',B:20,s:19,p:"004280115587374425700807605955:75;13<87>70=23?80A43@20B97"},
+{b:'...bbbB.......iB......lnnG#l.....g..g.....im..F#....#kDddb....aJDkCa.....#..g...b..g#gN..bbI......#i',q:'ajvqhyptczhzFBshqrnmrbefblpinmdzb',B:30,s:25,p:"268061117447343529618743864910:05;14>84=45<60A48@68?85D10C45B80F50E56G28I03"},
+{b:'........Af.lMFF.c.f#..em#Gb.#....Dnn.......da#.......d#g.......Dgn......efD#I.f..lmmM.c.fm........hf',q:'nsCsuekeokvigawnwnkrohDkemndhvqkpbnjsmgrxB',B:38,s:25,p:"073264101370592402750619800;30951:21<58>60=08?76@62A14B01D20C67G07F26E58H95"}
+]/*ENDB*/;
 const LV=/*BAKE*/[
 {b:'...........................bb.....bbbb..........aaa...cA.aa..cc.',q:'dswiskmdl',B:5,s:1,p:'036'},
 {b:'....f.f.....fff....Ff.f..................f.ff....fff.....F.f....',q:'ncnkdmljltml',B:9,s:5,p:'000211130414333'},
@@ -95,9 +132,9 @@ const LV=/*BAKE*/[
 {b:'.......#Ffg..Elem#g......gdKd......dKdn......n#fele..GmF#.......',q:'piasFnjvlczbAiD',B:12,s:11,p:'136053203330403541662840725946;32'},
 {b:'..El#k.....eed.....Kd#f.ggg...M.gGg...f....k#Dm....eEk....e#kd..',q:'FBhfqytpwBwahxchGBwCizwk',B:19,s:11,p:'033215151433513306810702602;73921'}
 ]/*END*/;
-function lvOf(L){return LV.length?LV[L<=LV.length?L-1:LV.length-10+((L-LV.length-1)%10)]:null}
-function parse(b){const st={F:[0,0,0,0,0,0,0,0],S:[0,0,0,0,0,0,0,0],K:[0,0,0,0,0,0,0,0],G:[0,0,0,0,0,0,0,0]},col=new Array(64).fill(-1);
- for(let i=0;i<64;i++){const ch=b[i],r=i>>3,c=i&7,bit=1<<c;if(ch==='.')continue;st.F[r]|=bit;
+function lvOf(L,big){const T=big?LVB:LV;return T.length?T[L<=T.length?L-1:T.length-10+((L-T.length-1)%10)]:null}
+function parse(b){const z=()=>new Array(N).fill(0),st={F:z(),S:z(),K:z(),G:z()},col=new Array(N*N).fill(-1);
+ for(let i=0;i<N*N;i++){const ch=b[i],r=(i/N)|0,c=i%N,bit=1<<c;if(ch==='.')continue;st.F[r]|=bit;
   if(ch==='#'){st.S[r]|=bit;col[i]=7;continue}
   let k=ch.toLowerCase().charCodeAt(0)-97;if(k>=7){k-=7;st.K[r]|=bit}if(ch!==ch.toLowerCase())st.G[r]|=bit;col[i]=k}
  return{st,col}}
@@ -107,7 +144,10 @@ const arcLevel=r=>Math.min(2+(r-1)*2,18);
 
 /* ================= drawing ================= */
 const JC=['#ff5d7a','#4f8dff','#55d36b','#ffc838','#a96bff','#ff9142','#2fd3c4'];
-const CS=43,BX=28,BY=114,RY=566,RS=.5,LIFT=50,SLOT=[72,200,328];
+const BY=114,RY=566,LIFT=50,SLOT=[72,200,328];
+/* Small: 8 cells of 43px. Big: 10 cells of 34px in the same tray footprint, rack pieces drawn a little larger */
+let CS=43,BX=28,RS=.5;
+function setSize(big){setN(big?10:8);CS=big?34:43;BX=big?30:28;RS=big?.6:.5}
 function jelly(g,x,y,s,c){const r=s*.24;
  g.fillStyle='rgba(20,10,50,.32)';rr(g,x+1.5,y+3,s-3,s-2.5,r);g.fill();
  g.fillStyle=shade(c,-.28);rr(g,x+1,y+1,s-2,s-2,r);g.fill();
@@ -134,21 +174,21 @@ function gem(g,x,y,s,t,glow){g.save();g.translate(x,y);const p=1+.07*Math.sin(t*
  g.strokeStyle='#8a4f00';g.lineWidth=s*.045;g.lineJoin='round';g.stroke();
  g.fillStyle='rgba(255,255,255,.9)';dot(g,-s*.08,-s*.12,s*.05);g.restore()}
 const SPR={};
-function cellSpr(c){return SPR[c]||(SPR[c]=sprite(CS+4,CS+6,2,2,g=>c===7?stone(g,0,0,CS):jelly(g,0,0,CS,JC[c])))}
+function cellSpr(c){const k=CS+':'+c;return SPR[k]||(SPR[k]=sprite(CS+4,CS+6,2,2,g=>c===7?stone(g,0,0,CS):jelly(g,0,0,CS,JC[c])))}
 function drawCell(g,c,x,y,s){if(c<0)return;blit(g,cellSpr(c),x,y,s/CS)}
 function drawPiece(g,p,x,y,s,a,grey){g.globalAlpha=a;for(const[cx,cy]of p.cells){if(grey){g.fillStyle='#6d6688';rr(g,x+cx*s+1,y+cy*s+1,s-2,s-2,s*.22);g.fill();g.fillStyle='rgba(255,255,255,.12)';rr(g,x+cx*s+s*.16,y+cy*s+s*.13,s*.68,s*.24,s*.12);g.fill()}else drawCell(g,p.col,x+cx*s,y+cy*s,s)}g.globalAlpha=1}
-let BG=null;
-function bg(){return BG||(BG=sprite(400,760,0,0,g=>{const gr=g.createLinearGradient(0,0,0,760);gr.addColorStop(0,'#5a3fa0');gr.addColorStop(.55,'#2f2666');gr.addColorStop(1,'#1b1640');g.fillStyle=gr;g.fillRect(0,0,400,760);
+const BGS={};
+function bg(){return BGS[N]||(BGS[N]=sprite(400,760,0,0,g=>{const gr=g.createLinearGradient(0,0,0,760);gr.addColorStop(0,'#5a3fa0');gr.addColorStop(.55,'#2f2666');gr.addColorStop(1,'#1b1640');g.fillStyle=gr;g.fillRect(0,0,400,760);
  for(const[x,y,r,c]of[[50,180,70,'255,140,200'],[360,300,90,'120,200,255'],[80,600,90,'160,255,210'],[330,640,70,'255,210,120'],[200,420,160,'200,170,255']]){const q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,`rgba(${c},.13)`);q.addColorStop(1,`rgba(${c},0)`);g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}
  g.fillStyle='rgba(255,255,255,.05)';for(let i=0;i<40;i++){const x=(i*97)%400,y=(i*173)%760;dot(g,x,y,1+(i%3))}
  /* candy-stripe awning behind the HUD */
  g.fillStyle='rgba(10,5,30,.3)';g.fillRect(0,0,400,62);for(let x=0;x<400;x+=40){g.fillStyle='#fff0f6';g.fillRect(x,0,20,54);g.fillStyle='#ffd0e3';g.fillRect(x+20,0,20,54)}
  for(let x=10;x<410;x+=20){g.fillStyle=(x/20|0)%2?'#ffd0e3':'#fff0f6';dot(g,x,54,10)}
  /* the tray */
- g.fillStyle='rgba(8,4,30,.45)';rr(g,BX-12,BY-8,CS*8+24,CS*8+24,22);g.fill();
- g.fillStyle='#3a2f7c';rr(g,BX-12,BY-12,CS*8+24,CS*8+24,22);g.fill();g.fillStyle='#4a3d97';rr(g,BX-12,BY-12,CS*8+24,10,8);g.fill();
- g.fillStyle='#221a52';rr(g,BX-4,BY-4,CS*8+8,CS*8+8,14);g.fill();
- for(let r=0;r<8;r++)for(let c=0;c<8;c++){const x=BX+c*CS,y=BY+r*CS;g.fillStyle='rgba(255,255,255,.055)';rr(g,x+2,y+2,CS-4,CS-4,8);g.fill();g.fillStyle='rgba(0,0,0,.18)';rr(g,x+2,y+2,CS-4,4,3);g.fill()}
+ g.fillStyle='rgba(8,4,30,.45)';rr(g,BX-12,BY-8,CS*N+24,CS*N+24,22);g.fill();
+ g.fillStyle='#3a2f7c';rr(g,BX-12,BY-12,CS*N+24,CS*N+24,22);g.fill();g.fillStyle='#4a3d97';rr(g,BX-12,BY-12,CS*N+24,10,8);g.fill();
+ g.fillStyle='#221a52';rr(g,BX-4,BY-4,CS*N+8,CS*N+8,14);g.fill();
+ for(let r=0;r<N;r++)for(let c=0;c<N;c++){const x=BX+c*CS,y=BY+r*CS;g.fillStyle='rgba(255,255,255,.055)';rr(g,x+2,y+2,CS-4,CS-4,CS>40?8:6);g.fill();g.fillStyle='rgba(0,0,0,.18)';rr(g,x+2,y+2,CS-4,4,3);g.fill()}
  /* rack shelf */
  g.fillStyle='rgba(8,4,30,.35)';rr(g,10,RY-58,380,124,22);g.fill();g.fillStyle='rgba(255,255,255,.06)';rr(g,10,RY-62,380,124,22);g.fill();
  for(const x of SLOT){g.fillStyle='rgba(0,0,0,.12)';rr(g,x-58,RY-54,116,108,16);g.fill()}
@@ -163,17 +203,21 @@ const TIPS={1:['Drag a piece onto the tray.','Fill a whole row to melt it and fr
  10:['Grey stone never melts, but it','still counts towards a full line'],12:['A ★ can be iced too: clear its line twice']};
 
 const Game={
- _logic:{P,SHAPES,SMALL,MED,AWK,BIG,pc,fits,anyFit,spots,place,gemsLeft,stKey,evalSt,cfgOf,parse,decodePath,arcLevel,get LV(){return LV},lvOf},
- bestLine(){const m=store.get('fitStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?arcLevel(arc.round||arc.level||1):Math.max(1,store.get('fitLevel',1));this.setup()},
+ _logic:{setN,setSize,cfgOfB,get LVB(){return LVB},get N(){return N},P,SHAPES,SMALL,MED,AWK,BIG,pc,fits,anyFit,spots,place,gemsLeft,stKey,evalSt,cfgOf,parse,decodePath,arcLevel,get LV(){return LV},lvOf},
+ bestLine(){let n=0;for(const key of['fitStars','fitStarsBig']){const m=store.get(key,{});for(const k in m)n+=m[k]}return n?'★ '+n:''},
+ /* Big is a 10x10 tray with its own levels and progress; arcade rounds are always Small */
+ /* the key follows the mode this level was started in (AP.lvKey's names), not the menu toggle at save time */
+ lvKey(){return this.big?'fitLevelBig':'fitLevel'},
+ begin(arc){this.arc=arc||null;this.big=!this.arc&&!!(AP.big&&AP.big());this.level=arc?arcLevel(arc.round||arc.level||1):Math.max(1,store.get(AP.lvKey?AP.lvKey('fit'):this.lvKey(),1));this.setup()},
  setup(){
-  const lv=lvOf(this.level)||{b:'.'.repeat(40)+'aaa..aAa'+'.'.repeat(16),q:'dabjdkbajdka',B:8,s:1,p:'000'},c=cfgOf(this.level),pr=parse(lv.b);
+  setSize(this.big);const big=this.big;
+  const lv=lvOf(this.level,big)||{b:big?'.'.repeat(70)+'aaaa..aaAa'+'.'.repeat(20):'.'.repeat(40)+'aaa..aAa'+'.'.repeat(16),q:'dabjdkbajdka',B:8,s:1,p:'000'},c=big?cfgOfB(this.level):cfgOf(this.level),pr=parse(lv.b);
   Object.assign(this,{lv,st:pr.st,col:pr.col,seq:lv.q,B:lv.B,sol:lv.s,used:0,qi:0,rack:[],G0:gemsLeft(pr.st),got:0,shown:0,preview:c.preview,
-   tm:0,over:false,winT:0,deadT:0,dead:false,lost:null,drag:null,ghost:null,hist:[],undos:c.undo,combo:0,shake:0,anims:[],sweeps:[],fly:[],pop:new Array(64).fill(-9),chips:[],idle:0,moved:false,warnT:0,iceT:0});
+   tm:0,over:false,winT:0,deadT:0,dead:false,lost:null,drag:null,ghost:null,hist:[],undos:c.undo,combo:0,shake:0,anims:[],sweeps:[],fly:[],pop:new Array(N*N).fill(-9),chips:[],idle:0,moved:false,warnT:0,iceT:0});
   this.fx=new FX();this.fxS=new FX();
   this.tip=this.arc?null:TIPS[this.level]||null;this.path=decodePath(lv.p||'');
   this.refill(true);this.check();
-  hud('Fit Happens','','');this.sub();
+  hud(big?'Fit Happens · Big':'Fit Happens','','');this.sub();
   dock([{id:'undo',label:'Undo',icon:ICON.undo,n:this.undos,fn:()=>this.undo(),aria:'Take back the last piece'}]);dockSet('undo',0);
  },
  sub(){const left=this.B-this.used;setSub(this.arc?`${this.G0-this.got}/${this.G0} ★ left`:`Level ${this.level} · ${this.G0-this.got} ★ left`);setPill(`${left} ${left===1?'piece':'pieces'}`,left<=3&&!this.winT)},
@@ -191,7 +235,7 @@ const Game={
  slotAt(p){for(let k=0;k<3;k++)if(Math.abs(p.x-SLOT[k])<64&&Math.abs(p.y-RY)<62)return k;return -1},
  /* where the held piece would land: its top-left rides LIFT above the finger */
  aim(p){const r=this.rack[this.drag.k],pc=r.p,fx=(p.x-pc.w*CS/2-BX)/CS,fy=(p.y-LIFT-pc.h*CS-BY)/CS;
-  if(fx<-.75||fy<-.75||fx>8-pc.w+.75||fy>8-pc.h+.75)return null;const x=clamp(Math.round(fx),0,8-pc.w),y=clamp(Math.round(fy),0,8-pc.h);
+  if(fx<-.75||fy<-.75||fx>N-pc.w+.75||fy>N-pc.h+.75)return null;const x=clamp(Math.round(fx),0,N-pc.w),y=clamp(Math.round(fy),0,N-pc.h);
   if(!fits(this.st,pc,x,y))return null;const o=place(this.st,pc,x,y);return{x,y,res:o.res}},
  down(p){this.idle=0;if(this.winT)return;
   for(const c of this.chips)if(Math.abs(p.x-c.x)<=c.w/2+4&&Math.abs(p.y-c.y)<=24){sfx.tap();c.fn();return}
@@ -205,16 +249,16 @@ const Game={
  drop(k,x,y){const r=this.rack[k],p=r.p;
   this.hist.push(this.snapshot());if(this.hist.length>40)this.hist.shift();if(this.undos>0)dockSet('undo',this.undos);
   const o=place(this.st,p,x,y),res=o.res;this.st=o.st;r.used=true;this.used++;
-  for(const[cx,cy]of p.cells){const i=(y+cy)*8+x+cx;this.col[i]=p.col;this.pop[i]=this.tm}
+  for(const[cx,cy]of p.cells){const i=(y+cy)*N+x+cx;this.col[i]=p.col;this.pop[i]=this.tm}
   S.snap();const mx=BX+(x+p.w/2)*CS,my=BY+(y+p.h/2)*CS;this.fx.puff(mx,my+p.h*CS/2-4,'rgba(255,255,255,.5)',6,50,4);
   if(res.lines){this.combo++;this.clearFx(res,x+p.w/2-.5,y+p.h/2-.5);this.got+=res.gems}else this.combo=0;
   if(gemsLeft(this.st)===0){this.winT=.001;this.sub();return}
   if(this.used>=this.B){this.sub();this.lost='budget';this.deadT=0;return}
   this.refill(false);this.check();this.sub()},
  clearFx(res,ox,oy){const n=res.lines,cb=this.combo;S.clear(cb-1+(n-1),n);
-  const lines=[];for(let r=0;r<8;r++)if(res.rows>>r&1)lines.push({h:1,i:r});for(let c=0;c<8;c++)if(res.cols>>c&1)lines.push({h:0,i:c});
+  const lines=[];for(let r=0;r<N;r++)if(res.rows>>r&1)lines.push({h:1,i:r});for(let c=0;c<N;c++)if(res.cols>>c&1)lines.push({h:0,i:c});
   for(const L of lines)this.sweeps.push({...L,t:0,o:L.h?ox:oy});
-  let gk=0;for(let r=0;r<8;r++)for(let c=0;c<8;c++){const i=r*8+c,inR=res.rows>>r&1,inC=res.cols>>c&1;if(!inR&&!inC)continue;
+  let gk=0;for(let r=0;r<N;r++)for(let c=0;c<N;c++){const i=r*N+c,inR=res.rows>>r&1,inC=res.cols>>c&1;if(!inR&&!inC)continue;
    const d=Math.min(inR?Math.abs(c-ox):99,inC?Math.abs(r-oy):99),del=.03+d*.035;
    if(res.rem[r]>>c&1){const g0=this.prevGem(r,c);this.anims.push({i,c:this.col[i],gem:g0,t:-del,x:BX+c*CS,y:BY+r*CS});if(g0)this.fly.push({x:BX+c*CS+CS/2,y:BY+r*CS+CS/2,t:-del-.05,slot:this.got+gk++});this.col[i]=-1}
    else if(this.iceWas(r,c))this.anims.push({i,ice:1,t:-del,x:BX+c*CS,y:BY+r*CS})}
@@ -225,7 +269,7 @@ const Game={
  /* the board has already moved on; read the cell's old star/ice from the last snapshot */
  prevGem(r,c){const h=this.hist[this.hist.length-1];return!!(h&&(h.st.G[r]>>c&1))},
  iceWas(r,c){const h=this.hist[this.hist.length-1];return!!(h&&(h.st.K[r]>>c&1))},
- gemSlot(k){const n=this.G0,w=Math.min(34,300/n);return{x:LW/2-(n-1)*w/2+k*w,y:84}},
+ gemSlot(k){const n=this.G0,w=Math.min(34,330/n);return{x:LW/2-(n-1)*w/2+k*w,y:84,w}},
  update(dt){
   this.tm+=dt;this.idle+=dt;if(this.shake>0)this.shake=Math.max(0,this.shake-dt);
   const kq=1-Math.exp(-dt*26),ks=1-Math.exp(-dt*14);
@@ -253,8 +297,8 @@ const Game={
    :{title:'No room!',text:`None of the pieces in the rack fits anywhere on the tray, with ${left} ★ still stuck.`,btns:b})},
  win(){this.over=true;const sp=this.B-this.used,st=this.used<=this.sol+Math.floor((this.B-this.sol)/2)?3:sp>0?2:1;
   if(this.arc){AP.arcade.end(true,Math.min(200,70+sp*15+this.arc.round*5));return}
-  const M=store.get('fitStars',{});M[this.level]=Math.max(st,M[this.level]||0);store.set('fitStars',M);
-  this.level++;store.set('fitLevel',this.level);
+  const sk=this.big?'fitStarsBig':'fitStars',M=store.get(sk,{});M[this.level]=Math.max(st,M[this.level]||0);store.set(sk,M);
+  this.level++;store.set(this.lvKey(),this.level);
   modal({title:'Stars freed!',stars:st,text:`${this.G0} ★ freed with ${this.used} ${this.used===1?'piece':'pieces'}${sp?`, ${sp} to spare`:', not one to spare'}.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  key(k,on){if(on&&(k==='z'||k==='u')){this.undo();return true}return false},
  draw(g){const t=this.tm;blit(g,bg(),0,0);
@@ -262,10 +306,10 @@ const Game={
   this.drawGoal(g,t);
   const gh=this.ghost,res=gh&&gh.res,dr=this.drag&&this.rack[this.drag.k];
   /* the lines this drop would finish glow, so it is obvious what will melt */
-  const band=(f)=>{for(let r=0;r<8;r++)if(res.rows>>r&1)f(BX-4,BY+r*CS-2,CS*8+8,CS+4);for(let c=0;c<8;c++)if(res.cols>>c&1)f(BX+c*CS-2,BY-4,CS+4,CS*8+8)};
+  const band=(f)=>{for(let r=0;r<N;r++)if(res.rows>>r&1)f(BX-4,BY+r*CS-2,CS*N+8,CS+4);for(let c=0;c<N;c++)if(res.cols>>c&1)f(BX+c*CS-2,BY-4,CS+4,CS*N+8)};
   if(res&&res.lines){const a=.3+.12*Math.sin(t*10);g.fillStyle=`rgba(255,248,200,${a})`;band((x,y,w,h)=>{rr(g,x,y,w,h,11);g.fill()})}
   /* cells */
-  for(let r=0;r<8;r++)for(let c=0;c<8;c++){const i=r*8+c,cl=this.col[i];if(cl<0)continue;const x=BX+c*CS,y=BY+r*CS,age=t-this.pop[i];
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){const i=r*N+c,cl=this.col[i];if(cl<0)continue;const x=BX+c*CS,y=BY+r*CS,age=t-this.pop[i];
    let s=1;if(age<.22){const u=age/.22;s=u<.45?.82+u/.45*.28:1.1-(u-.45)/.55*.1}
    const hot=res&&res.lines&&((res.rows>>r&1)||(res.cols>>c&1));const by=hot?Math.sin(t*14+c*.7+r*.5)*1.5:0;
    g.save();g.translate(x+CS/2,y+CS/2+by);g.scale(s,s);drawCell(g,cl,-CS/2,-CS/2,CS);
@@ -281,10 +325,10 @@ const Game={
    if(a.t<0){drawCell(g,a.c,a.x,a.y,CS);g.fillStyle='rgba(255,255,255,.3)';rr(g,a.x+1,a.y+1,CS-2,CS-2,10);g.fill();if(a.gem)gem(g,cx,cy,CS,t,1);continue}
    const u=a.t/.35,s=u<.25?1+u*.8:1.2*(1-(u-.25)/.75);g.save();g.translate(cx,cy);g.scale(s,s);drawCell(g,a.c,-CS/2,-CS/2,CS);g.fillStyle=`rgba(255,255,255,${.9*(1-u)})`;rr(g,-CS/2+1,-CS/2+1,CS-2,CS-2,10);g.fill();g.restore()}
   for(const s of this.sweeps){const u=clamp(s.t/.45,0,1),a=Math.sin(u*Math.PI);g.globalAlpha=a*.85;
-   if(s.h){const y=BY+s.i*CS+CS/2,w=CS*8*u;const gr=g.createLinearGradient(0,y-CS/2,0,y+CS/2);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(.5,'rgba(255,255,240,.9)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;
-    const cx=BX+(s.o+.5)*CS;g.fillRect(Math.max(BX,cx-w),y-CS*.4,Math.min(BX+CS*8,cx+w)-Math.max(BX,cx-w),CS*.8)}
-   else{const x=BX+s.i*CS+CS/2,h=CS*8*u;const gr=g.createLinearGradient(x-CS/2,0,x+CS/2,0);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(.5,'rgba(255,255,240,.9)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;
-    const cy=BY+(s.o+.5)*CS;g.fillRect(x-CS*.4,Math.max(BY,cy-h),CS*.8,Math.min(BY+CS*8,cy+h)-Math.max(BY,cy-h))}
+   if(s.h){const y=BY+s.i*CS+CS/2,w=CS*N*u;const gr=g.createLinearGradient(0,y-CS/2,0,y+CS/2);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(.5,'rgba(255,255,240,.9)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;
+    const cx=BX+(s.o+.5)*CS;g.fillRect(Math.max(BX,cx-w),y-CS*.4,Math.min(BX+CS*N,cx+w)-Math.max(BX,cx-w),CS*.8)}
+   else{const x=BX+s.i*CS+CS/2,h=CS*N*u;const gr=g.createLinearGradient(x-CS/2,0,x+CS/2,0);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(.5,'rgba(255,255,240,.9)');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;
+    const cy=BY+(s.o+.5)*CS;g.fillRect(x-CS*.4,Math.max(BY,cy-h),CS*.8,Math.min(BY+CS*N,cy+h)-Math.max(BY,cy-h))}
    g.globalAlpha=1}
   if(res&&res.lines){g.strokeStyle=`rgba(255,255,255,${.75+.25*Math.sin(t*10)})`;g.lineWidth=3;band((x,y,w,h)=>{rr(g,x,y,w,h,11);g.stroke()})}
   /* ghost */
@@ -300,7 +344,7 @@ const Game={
   this.fxS.draw(g);
   this.drawOverlay(g,t)},
  drawGoal(g,t){const n=this.G0;g.fillStyle='rgba(10,5,30,.35)';rr(g,14,66,372,40,20);g.fill();
-  for(let k=0;k<n;k++){const q=this.gemSlot(k);if(k<this.shown)gem(g,q.x,q.y,30,t,.6);else{g.save();g.translate(q.x,q.y);starPath(g,10.5,.48);g.fillStyle='rgba(255,255,255,.1)';g.fill();g.strokeStyle='rgba(255,255,255,.4)';g.lineWidth=1.8;g.setLineDash([3,3]);g.stroke();g.setLineDash([]);g.restore()}}},
+  for(let k=0;k<n;k++){const q=this.gemSlot(k);const sz=Math.min(30,q.w*1.02);if(k<this.shown)gem(g,q.x,q.y,sz,t,.6);else{g.save();g.translate(q.x,q.y);starPath(g,sz*.35,.48);g.fillStyle='rgba(255,255,255,.1)';g.fill();g.strokeStyle='rgba(255,255,255,.4)';g.lineWidth=1.8;g.setLineDash([3,3]);g.stroke();g.setLineDash([]);g.restore()}}},
  drawLower(g,t){
   /* tip strip between the tray and the rack */
   if(this.tip&&!this.winT){const a=clamp(Math.min((t-.8)*3,(this.used>=3?0:30-t)),0,1);if(a>0){g.globalAlpha=a;this.tip.forEach((ln,k)=>label(g,ln,LW/2,this.tip.length===1?490:481+k*18,14.5,k?'#ffe6a8':'#fff','#2b1d3a',3));g.globalAlpha=1}}
@@ -330,9 +374,9 @@ const Game={
    for(const c of cs){c.x=x+c.w/2;c.y=89;x+=c.w+8;const pu=c.p?1+.03*Math.sin(t*5):1;g.save();g.translate(c.x,c.y);g.scale(pu,pu);g.fillStyle='rgba(0,0,0,.35)';rr(g,-c.w/2,-15,c.w,36,12);g.fill();g.fillStyle=c.p?'#ff4f6d':'#efe7d3';rr(g,-c.w/2,-18,c.w,36,12);g.fill();label(g,c.t,0,.5,16,c.p?'#fff':'#2b1d3a','',0);g.restore()}
    this.chips=cs}
   else if(this.lost==='budget'&&!this.over){g.fillStyle='rgba(22,16,48,.9)';rr(g,10,64,LW-20,44,16);g.fill();label(g,'Out of pieces!',LW/2,86,18,'#ffb3c0','',0)}
-  if(t<1.3&&!this.arc){const a=clamp((1.3-t)*2.5,0,1),s=1+Math.max(0,.25-t)*2.4;g.globalAlpha=a;g.save();g.translate(LW/2,BY+CS*4);g.scale(s,s);label(g,'Level '+this.level,0,0,46,'#fff','#2b1d3a',9);g.restore();g.globalAlpha=1}
-  else if(t<1.3){const a=clamp((1.3-t)*2.5,0,1);g.globalAlpha=a;label(g,'Free the stars!',LW/2,BY+CS*4,36,'#fff','#2b1d3a',8);g.globalAlpha=1}
-  if(this.winT>.3){const u=clamp((this.winT-.3)/.35,0,1),s=.5+smooth(u)*.5+Math.max(0,.2-Math.abs(this.winT-.65))*.8;g.globalAlpha=u;g.save();g.translate(LW/2,BY+CS*4);g.scale(s,s);label(g,'All stars free!',0,0,40,'#ffd23f','#2b1d3a',8);g.restore();g.globalAlpha=1}},
+  if(t<1.3&&!this.arc){const a=clamp((1.3-t)*2.5,0,1),s=1+Math.max(0,.25-t)*2.4;g.globalAlpha=a;g.save();g.translate(LW/2,BY+CS*N/2);g.scale(s,s);label(g,(this.big?'Big ':'')+'Level '+this.level,0,0,this.big?40:46,'#fff','#2b1d3a',9);g.restore();g.globalAlpha=1}
+  else if(t<1.3){const a=clamp((1.3-t)*2.5,0,1);g.globalAlpha=a;label(g,'Free the stars!',LW/2,BY+CS*N/2,36,'#fff','#2b1d3a',8);g.globalAlpha=1}
+  if(this.winT>.3){const u=clamp((this.winT-.3)/.35,0,1),s=.5+smooth(u)*.5+Math.max(0,.2-Math.abs(this.winT-.65))*.8;g.globalAlpha=u;g.save();g.translate(LW/2,BY+CS*N/2);g.scale(s,s);label(g,'All stars free!',0,0,40,'#ffd23f','#2b1d3a',8);g.restore();g.globalAlpha=1}},
  /* menu card (320x180): a piece is dragged into the gap, the row melts and its star flies up */
  art(g,t){const gr=g.createLinearGradient(0,0,0,180);gr.addColorStop(0,'#5a3fa0');gr.addColorStop(1,'#241c55');g.fillStyle=gr;g.fillRect(0,0,320,180);
   g.fillStyle='rgba(255,180,230,.12)';dot(g,40,30,50);g.fillStyle='rgba(120,200,255,.12)';dot(g,290,150,60);
@@ -358,5 +402,5 @@ const Game={
    const su=clamp((u-.42)/.2,0,1);if(su<1){g.globalAlpha=Math.sin(su*Math.PI);g.fillStyle='rgba(255,255,240,.9)';g.fillRect(ox,oy+4*s+4,s*7*su,s-8);g.globalAlpha=1}}
   if(u>.72&&u<.92){const a=Math.sin((u-.72)/.2*Math.PI);g.globalAlpha=a;label(g,'Combo!',160,26,20,'#ffe066','#2b1d3a',4);g.globalAlpha=1}}
 };
-AP.register('fit',Game,{title:'Fit Happens',blurb:'Drag chunky jelly pieces onto the tray. Fill a whole row or column and it melts away, freeing any stars stuck in it. Free every star before your pieces run out; later come iced jelly and stone that never melts.'});
+AP.register('fit',Game,{title:'Fit Happens',blurb:'Drag chunky jelly pieces onto the tray. Fill a whole row or column and it melts away, freeing any stars stuck in it. Free every star before your pieces run out; later come iced jelly and stone that never melts.',big:true});
 })();

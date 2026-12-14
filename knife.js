@@ -6,8 +6,9 @@
 const AP=window.AP;
 const{LW,LH,TAU,clamp,lerp,store,rr,dot,ell,label,sprite,blit,sfx,FX,modal,hud,setPill}=AP;
 const INK='#2b1d3a';
-const CX=200,CY=272,PAD=628,STEP=1/240,NT=36/*steps of flight: 0.15 s, the same on every level*/,TT=NT*STEP;
+const CX=200,PAD=628,STEP=1/240,NT=36/*steps of flight: 0.15 s, the same on every level*/,TT=NT*STEP;
 /* collision, in px of rim arc between two stakes: the drawn stake collar is 14 px wide, a hit needs < 11 (a little forgiveness) */
+let CY=272;/* planet centre: 272 on Small boards, lower on Big (set in setup) */
 const HIT=11,GEMW=10,FL=46,MOONR=11,BELTD=66,COOL=.12;
 const sm=x=>x*x*(3-2*x);
 const norm=a=>((a%TAU)+TAU)%TAU;
@@ -54,6 +55,15 @@ const ROWS=[
 /*29*/{N:12,S:2,p:sg(4.59,.95,.5,1),sp:5,gm:2,ar:1,bl:{n:4,w:1.8}},
 /*30*/{N:15,S:1,R:98,boss:1,p:rv(3.26,2.3),sp:5,gm:3,ar:1,bl:{n:3,w:1.7}}];
 const SALT=[0,0,0,0,51,34,0,34,17,34,68,17,68,68,34,0,51,34,68,85,85,17,68,51,85,85,34,68,68,68,0];
+/* Big boards: the same 30 rows on a giant planet (R 136, bosses 146) with about twice the flags, more crystals,
+   stars, plates and moonlets. BIGF scales each row's spin speed and BSALT picks the layout; both were tuned offline
+   so a level number is about as hard on Big as on Small (see bigRow). */
+const BIGF=[1,0.735,0.348,0.252,1.105,0.735,1.121,0.38,0.67,0.348,0.67,0.348,0.477,0.735,0.517,0.3,0.348,0.236,0.23,0.236,0.863,0.236,0.735,0.412,0.284,0.992,0.252,0.252,0.364,0.3,0.252];
+const BSALT=[0,0,0,0,17,17,17,34,34,34,0,0,0,17,34,17,34,17,0,0,17,34,34,0,0,17,17,17,0,0,0];
+const BN=[2.1,2.1,2.1,1.7,1.9,1.7,1.7,1.7,1.7,2.1,1.7,1.7,1.9,1.7,1.7,1.9,2.1,1.9,1.7,1.9,1.7,1.9,2.1,1.7,1.9,1.7,1.7,1.7,1.55,1.9,1.55];/* flags: Small count times this */
+const BH=[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1,1];/* 1: full extra hazards, 0: lighter (busy late rows) */
+function bigRow(r,li){const h=BH[li];return{N:Math.round(r.N*BN[li]),S:(r.S||0)*2,boss:r.boss,p:Object.assign({},r.p,{w:+(r.p.w*BIGF[li]).toFixed(3)}),
+ sp:Math.round((r.sp|0)*(h?1.6:1.25)),gm:(r.gm|0)*2,ar:r.ar?r.ar+h:0,aw:r.aw,bl:r.bl?{n:r.bl.n+h,w:r.bl.w}:null,sep:r.sep}}
 /* first appearance of each element: a tip drawn on the canvas */
 const TIPS={
  1:['Tap anywhere to launch a flag','Don’t hit a flag that’s already planted!'],
@@ -88,14 +98,14 @@ function capacity(items,R){const dA=HIT/R,iv=[];
  for(let i=1;i<=s.length;i++){const st=i<s.length?s[i][0]:TAU,len=st-end;if(len>1e-9)n+=Math.floor(len/dA-1e-9)+1;if(i<s.length)end=Math.max(end,s[i][1])}
  return n}
 
-function levelDef(L){
- const li=L<=30?L:21+((L-31)%10),row=ROWS[li-1];
- const R=row.R||80,dA=HIT/R,N=row.N,S=row.S||0;
+function levelDef(L,big){
+ const li=L<=30?L:21+((L-31)%10),row=big?bigRow(ROWS[li-1],li):ROWS[li-1];
+ const R=big?(row.boss?146:136):(row.R||80),dA=HIT/R,N=row.N,S=row.S||0;
  const nameR=mulb(L*31+7);
- const D={L,li,R,N,S,boss:!!row.boss,pat:Object.assign({},row.p),belt:null,guide:L<=3,pal:row.boss?BOSSPAL:PAL[(L-1)%PAL.length],
+ const D={L,li,R,N,S,big:!!big,cy:big?306:272,boss:!!row.boss,pat:Object.assign({},row.p),belt:null,guide:L<=3,pal:row.boss?BOSSPAL:PAL[(L-1)%PAL.length],
   name:row.boss?BOSSN[((L/5|0)-1)%BOSSN.length]:NAMES[Math.floor(nameR()*NAMES.length)],tip:TIPS[L]||null,items:[]};
- for(let salt=SALT[li]|0;;salt++){
-  const r=mulb(li*7919+salt*104729+3),items=[];let ok=true;
+ for(let salt=(big?BSALT:SALT)[li]|0;;salt++){
+  const r=mulb(li*7919+salt*104729+3+(big?7777777:0)),items=[];let ok=true;
   const nS=row.sp|0,sep=Math.max((row.sep||3.4)*dA,.55);
   for(let i=0;i<nS&&ok;i++){let tries=0,a;do{a=r()*TAU;tries++}while(tries<300&&items.some(o=>adist(o.a,a)<sep));if(tries>=300)ok=false;items.push({k:'spike',a})}
   const aw=row.aw||.3;
@@ -109,10 +119,10 @@ function levelDef(L){
   D.items=items;D.salt=salt;break}
  /* direction and start angle from the layout seed; level 1 always turns clockwise */
  const r2=mulb(li*131+17),dir=L===1?1:(r2()<.5?-1:1);D.pat.w*=dir;D.th0=r2()*TAU;
- if(row.bl){D.belt={n:row.bl.n,w:-dir*row.bl.w,b0:r2()*TAU,rad:R+BELTD}}
+ if(row.bl){D.belt={n:row.bl.n,w:-dir*row.bl.w,b0:r2()*TAU,rad:R+(big?60:BELTD)}}
  return D}
 /* fraction of the flight when the flag tip crosses the moonlet ring */
-const beltStep=D=>Math.round(NT*(PAD-(CY+D.belt.rad))/(PAD-(CY+D.R)));
+const beltStep=D=>Math.round(NT*(PAD-(D.cy+D.belt.rad))/(PAD-(D.cy+D.R)));
 
 /* ---- spin ---- */
 function omega(P,s){const t=s.t;switch(P.k){
@@ -233,14 +243,16 @@ const ARC_LV=[2,3,4,6,7,8,9,11,12,13,14,16,17,18,19];
 const Game={
  fx:new FX(),phase:'play',items:[],fly:[],bits:[],chunks:[],hist:[],
  bestLine(){const s=store.get('knifeStars',0);return s?s+' ★ earned':''},
- begin(arc){this.arc=arc||null;this.level=arc?ARC_LV[Math.min(arc.level,ARC_LV.length)-1]:Math.max(1,store.get('knifeLevel',1)|0);this.setup()},
- setup(){const D=this.D=levelDef(this.level);this.P=D.pat;
+ /* Big boards (menu switch) keep their own level under AP.lvKey; arcade is always Small */
+ begin(arc){this.arc=arc||null;this.big=!this.arc&&!!(AP.big&&AP.big());this.lk=AP.lvKey?AP.lvKey('knife'):'knifeLevel';if(this.arc||!this.big)this.lk='knifeLevel';
+  this.level=arc?ARC_LV[Math.min(arc.level,ARC_LV.length)-1]:Math.max(1,store.get(this.lk,1)|0);this.setup()},
+ setup(){const D=this.D=levelDef(this.level,this.big&&!this.arc);this.P=D.pat;CY=D.cy;
   this.fx=new FX();this.phase='play';this.T=0;this.done=false;
   this.st={t:0,th:D.th0,wc:D.pat.k==='shift'?D.pat.w*D.pat.seq[0]:0,stuck:0,acc:0};
   this.items=D.items.map(o=>Object.assign({},o));this.cracks=D.boss?bossCracks(D):null;
   this.need=D.N;this.left=D.N+D.S;this.fly=[];this.bits=[];this.chunks=[];this.hist=[];this.cool=0;this.gems=0;this.wasted=0;this.thrown=0;this.planted=0;
   this.recoil=0;this.shake=0;this.flash=0;this.arm=0;this.intro=.6;this.crash=null;this.endT=0;this.why=null;this.lastTick=-1;this.ban=null;this.nid=0;this.queued=false;this.lastKnock=null;
-  hud('Stick the Landing',`Level ${D.L} · ${D.name}`,this.pillText());
+  hud('Stick the Landing',`${D.big?'Big · ':''}Level ${D.L} · ${D.name}`,this.pillText());
   this.syncPill()},
  pillText(){return this.need+' to go'},
  syncPill(){const sp=this.left+this.fly.length-this.need;setPill(this.pillText(),this.D.S>0&&sp<=0&&this.phase==='play')},
@@ -275,7 +287,7 @@ const Game={
   if(r.k==='gem'){r.it.gone=true;this.gems++;SND.gem();const p=this.scr(r.it.a);this.fx.burst(p.x,p.y-6,['#ffd23f','#fff','#ffe27a'],16,200);this.fx.text(CX+58,CY+D.R+26,'Bonus star!','#ffd23f',18,1)}
   this.plant(f,a)},
  plant(f,a){const D=this.D;this.items.push({k:'flag',a,c:f.c,wob:1,id:f.id});this.need--;this.planted++;this.st.stuck++;
-  this.recoil=1;this.shake=Math.max(this.shake,.08);SND.thunk(D.N-this.need);
+  this.recoil=1;this.shake=Math.max(this.shake,.08);SND.thunk(D.big?Math.round((D.N-this.need)*15/D.N):D.N-this.need);
   const x=CX,y=CY+D.R;for(let i=0;i<9;i++){const an=Math.PI/2+(Math.random()-.5)*2.2,v=90+Math.random()*170;this.fx.add({k:'conf',x,y,vx:Math.cos(an)*v,vy:Math.sin(an)*v*.6+40,g:700,size:2.5+Math.random()*3.5,life:.5+Math.random()*.3,c:Math.random()<.5?D.pal.d:D.pal.l,rot:Math.random()*6,vr:(Math.random()-.5)*16})}
   this.fx.puff(x,y+4,'rgba(255,255,255,.7)',4,40,4);this.fx.ring(x,y,10,'#fff',.5);
   if(D.pat.k==='shift')this.ban={t:0,txt:''};
@@ -293,7 +305,7 @@ const Game={
  dead(why){this.phase='lost';this.why=why;this.endT=1.6;sfx.lose();this.shake=.25;this.syncPill();setPill(why==='out'?'Out of flags':'No room',true)},
  win(){const D=this.D;this.phase='won';this.endT=D.boss?2.4:1.9;SND.boom();setTimeout(()=>sfx.win(),250);this.fx.confetti();this.shake=.5;this.flash=.8;
   /* the planet breaks apart: wedges fly out, flags tumble */
-  const K=D.boss?11:8,o=Math.random()*TAU;this.chunks=[];
+  const K=(D.boss?11:8)+(D.big?4:0),o=Math.random()*TAU;this.chunks=[];
   for(let i=0;i<K;i++){const a0=o+i*TAU/K,a1=o+(i+1)*TAU/K,m=(a0+a1)/2,v=150+Math.random()*120;this.chunks.push({a0,a1,x:CX,y:CY,vx:Math.cos(m)*v,vy:Math.sin(m)*v-160,vr:(Math.random()-.5)*5,rot:0,t:0})}
   this.thFrozen=this.st.th;
   for(const it of this.items){if(it.gone||it.k==='armour')continue;const p=this.scr(it.a),an=it.a+this.st.th,v=220+Math.random()*160;
@@ -303,8 +315,8 @@ const Game={
  stars(){const n=this.D.items.filter(o=>o.k==='gem').length;if(!n)return 3;return 1+(this.gems*2>=n?1:0)+(this.gems>=n?1:0)},
  finish(){const D=this.D,win=this.phase==='won',stars=this.stars();
   if(this.arc){AP.arcade.end(win,win?Math.min(200,60+D.N*7+this.gems*15+(this.wasted?0:20)):0);return}
-  if(win){const best=store.get('knifeBest',{}),k=String(D.L);if((best[k]||0)<stars){store.set('knifeStars',store.get('knifeStars',0)+stars-(best[k]||0));best[k]=stars;store.set('knifeBest',best)}
-   store.set('knifeLevel',this.level+1);const L=this.level;this.level++;
+  if(win){const bk=D.big?'knifeBestBig':'knifeBest',best=store.get(bk,{}),k=String(D.L);if((best[k]||0)<stars){store.set('knifeStars',store.get('knifeStars',0)+stars-(best[k]||0));best[k]=stars;store.set(bk,best)}
+   store.set(this.lk||'knifeLevel',this.level+1);const L=this.level;this.level++;
    const ng=D.items.filter(o=>o.k==='gem').length;
    modal({title:D.boss?`${D.name} cracked!`:'Planet claimed!',stars,text:`Level ${L}: all ${D.N} flags planted`+(ng?`, ${this.gems} of ${ng} bonus stars`:'')+(this.wasted?`, ${this.wasted} knocked away.`:'.'),btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}
   else{const c=this.crash;let title='Clank!',text;
@@ -343,7 +355,7 @@ const Game={
   /* guide line on the first levels */
   if(D.guide&&this.phase==='play'&&!c){g.setLineDash([4,7]);g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=2;g.beginPath();g.moveTo(CX,PAD-4);g.lineTo(CX,CY+D.R+2);g.stroke();g.setLineDash([])}
   this.drawTips(g);
-  if(D.boss&&this.T<2.2&&this.phase==='play'){const a=clamp(Math.min(this.T/.25,(2.2-this.T)/.4),0,1),s=1+.3*(1-clamp(this.T/.3,0,1));g.globalAlpha=a;g.save();g.translate(200,470);g.scale(s,s);label(g,'BOSS PLANET',0,0,36,'#ff7a3d','#fff',7);label(g,D.name+' \u00b7 '+D.N+' flags to crack it',0,34,15,'#fff',INK,4);g.restore();g.globalAlpha=1}
+  if(D.boss&&this.T<2.2&&this.phase==='play'){const a=clamp(Math.min(this.T/.25,(2.2-this.T)/.4),0,1),s=1+.3*(1-clamp(this.T/.3,0,1));g.globalAlpha=a;g.save();g.translate(200,D.big?CY-16:470);g.scale(s,s);label(g,'BOSS PLANET',0,0,36,'#ff7a3d','#fff',7);label(g,D.name+' \u00b7 '+D.N+' flags to crack it',0,34,15,'#fff',INK,4);g.restore();g.globalAlpha=1}
   if(this.flash>0){g.fillStyle=c?`rgba(255,60,80,${this.flash*.35})`:`rgba(255,255,255,${this.flash*.5})`;g.fillRect(0,0,LW,LH)}
   if(c){if(c.t>=.25&&c.t<2.05){g.fillStyle='rgba(0,0,0,.5)';rr(g,14,72,108,30,15);g.fill();g.fillStyle='#ff4757';dot(g,32,87,6*(.7+.3*Math.sin(T*10)));label(g,'REPLAY',74,88,16,'#fff',INK,0);label(g,'slow motion',200,88,13,'rgba(255,255,255,.75)',INK,0)}
    if(c.t>=2.05&&c.t<3.2){const txt=c.kind==='spike'?'Hit a crystal!':'Hit a planted flag!';label(g,txt,200,108,30,'#ff5c6c','#fff',6)}
@@ -403,7 +415,7 @@ const Game={
   /* flags still in hand: the ones you must plant in colour, spares greyed (left of the pad) */
   const tot=left,x0=30,yb=740;let y=yb;
   for(let i=0;i<tot;i++){const spare=i>=Math.max(0,need-inAir),c=spare?'#9a93b8':FCOL[(D.N+D.S-left+i+D.L)%FCOL.length];
-   g.save();g.translate(x0,y);g.scale(.45,.45);drawFlag(g,c,T*.3,false,i);g.restore();y-=Math.max(9,Math.min(15,280/Math.max(1,tot)))}
+   g.save();g.translate(x0,y);g.scale(.45,.45);drawFlag(g,c,T*.3,false,i);g.restore();y-=Math.max(D.big?6:9,Math.min(15,280/Math.max(1,tot)))}
   label(g,String(Math.max(0,need)),x0+30,yb-6,22,'#fff',INK,4);
   if(D.S){const sp=Math.max(0,left+inAir-need);label(g,sp+' spare',x0+30,yb+14,12,sp?'#d9d2f5':'#ff8a8a',INK,3)}},
  drawTips(g){const D=this.D;if(this.arc&&this.T<5&&this.phase==='play'&&this.thrown===0){this.tip(g,'Tap to launch: miss the flags!','',560);return}
@@ -434,6 +446,6 @@ const Game={
   for(let i=0;i<2;i++){const q=t*.9+i*Math.PI;g.fillStyle='#c8c6e6';dot(g,cx+Math.cos(q)*86,cy+Math.sin(q)*86*.35,6);g.strokeStyle=INK;g.lineWidth=1.8;g.stroke()}
   g.restore()}
 };
-AP.register('knife',Game,{title:'Stick the Landing',blurb:'Tiny planets spin overhead. Tap to launch a flag; it plants where it lands and turns with the planet. Plant them all without hitting a flag or a crystal, read each planet’s spin, and crack the boss worlds.'});
-if(typeof module!=='undefined')module.exports={Game,levelDef,ROWS,SALT,judge,predict,stepSpin,omega,capacity,beltBlocked,beltStep,adist,norm,consts:{CX,CY,PAD,STEP,NT,TT,HIT,GEMW,COOL}};
+AP.register('knife',Game,{big:true,title:'Stick the Landing',blurb:'Tiny planets spin overhead. Tap to launch a flag; it plants where it lands and turns with the planet. Plant them all without hitting a flag or a crystal, read each planet’s spin, and crack the boss worlds.'});
+if(typeof module!=='undefined')module.exports={Game,levelDef,ROWS,SALT,BIGF,BSALT,BN,BH,bigRow,judge,predict,stepSpin,omega,capacity,beltBlocked,beltStep,adist,norm,consts:{CX,PAD,STEP,NT,TT,HIT,GEMW,COOL}};
 })();

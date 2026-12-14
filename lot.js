@@ -98,32 +98,39 @@ const ICON={undo:'<path d="M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2" fill="none" 
 
 const Lot={
  bestLine(){const b=store.get('lotBest',0);return b?'Best IQ '+b:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level,20):store.get('lotLevel',1);this.setup()},
+ lvKey(){return AP.lvKey?AP.lvKey('lot'):'lotLevel'},
+ begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level,20):store.get(this.lvKey(),1);this.setup()},
  /* difficulty curve: several dials each move a little per level, from 1 (gentle) to 20 (hard), then hold.
     Arcade rounds use the same curve on the smallest lot so they stay short. */
- dial(L,arc){const u=clamp((L-1)/19,0,1),step=a=>a.reduce((n,x)=>n+(L>=x),0),size=arc?0:step([3,5,8,12]);
-  return{rows:8+Math.ceil(size/2),cols:8+Math.floor(size/2),   /* lot: 8x8, 9x8, 9x9, 10x9, 10x10 */
+ dial(L,arc,big){const u=clamp((L-1)/19,0,1),step=a=>a.reduce((n,x)=>n+(L>=x),0),size=arc?0:step([3,5,8,12]);
+  return{rows:big?14+2*size:8+Math.ceil(size/2),cols:big?9:8+Math.floor(size/2),   /* lot: 8x8, 9x8, 9x9, 10x9, 10x10; Big: 9 wide, 14 to 22 rows */
    fill:L<3?.33+.03*L:arc?lerp(.4,.6,u):lerp(.42,.8,u),        /* how packed the lot is */
-   ncol:L<2?2:3+step([4,8,12,16,19]),                           /* colours: 2 on level 1, then 3 up to 8 */
+   ncol:L<2?2:Math.min(big?7:8,3+step([4,8,12,16,19])),         /* colours: 2 on level 1, then 3 up to 8 (7 in Big) */
    mix:2+step([5,12]),                                          /* vehicles the line is filling at once */
    first:lerp(.75,.2,u),                                        /* chance the line sticks with one vehicle */
    kLo:Math.round(lerp(4,1,u)),kHi:Math.round(lerp(6,3,u)),     /* people per colour run */
-   hid:L<7?0:Math.min(.5,.1+(L-7)*.03),                         /* share of blocked vehicles with a hidden colour */
+   hid:(L<7?0:Math.min(.5,.1+(L-7)*.03))*(big?.6:1),            /* share of blocked vehicles with a hidden colour (fewer in Big: levels are twice as long) */
    hint:L===1?1.2:L<4?8:15}},
  setup(){
-  const L=this.level,D=this.D=this.dial(L,!!this.arc);
+  const big=this.big=!this.arc&&!!(AP.big&&AP.big());
+  const L=this.level,D=this.D=this.dial(L,!!this.arc,big);
   this.rows=D.rows;this.cols=D.cols;this.ncol=D.ncol;this.taps=0;
-  this.slotsN=5;this.over=false;this.winT=0;this.board=0;this.t=0;this.belt=0;this.boarded=0;
-  this.slots=[null,null,null,null,null,null];this.walkers=[];this.hist=[];
-  this.fx=new FX();this.fxS=new FX();
+  this.slotsN=big?6:5;this.over=false;   /* Big has a sixth bay, so a level twice as long is not twice as easy to jam */this.winT=0;this.board=0;this.t=0;this.belt=0;this.boarded=0;
+  this.slots=[null,null,null,null,null,null,null];this.walkers=[];this.hist=[];
+  this.fx=new FX();this.fxL=new FX();this.fxS=new FX();
   this.cleared=false;this.clearT=0;this.iq=100;this.idle=0;this.hint=null;this.intro=1.7;this.shake=0;
   this.uses={undo:2,mix:1,spot:1};
   this.cs=Math.min(332/this.cols,300/this.rows,50);
   this.gx=(LW-this.cs*this.cols)/2;this.gy=374+(300-this.cs*this.rows)/2;
+  /* Big: same cell size as a mid Small lot, but the lot is taller than the screen and scrolls under the street */
+  if(big){this.cs=332/this.cols;this.gx=34;this.gy=380}
+  this.camMax=big?Math.max(0,this.gy+this.rows*this.cs+RM+PW/2+8-694):0;this.cam=this.camMax;this.camV=0;this.sweep=big?.45:0;this.drag=null;this.hintPan=null;
   this.gen();
   hud('Lot Rush','','IQ 100');
-  dock([{id:'undo',label:'Undo',icon:ICON.undo,n:2,fn:()=>this.undo(),aria:'Undo the last car'},{id:'mix',label:'Shuffle',icon:ICON.mix,n:1,fn:()=>this.mix(),aria:'Shuffle car colours'},{id:'spot',label:'Spot',icon:ICON.spot,n:1,fn:()=>this.spot(),aria:'Open a sixth parking spot'}]);
-  if(L===1&&!this.arc)toast('Tap a car whose arrow has a clear way out');
+  dock([{id:'undo',label:'Undo',icon:ICON.undo,n:2,fn:()=>this.undo(),aria:'Undo the last car'},{id:'mix',label:'Shuffle',icon:ICON.mix,n:1,fn:()=>this.mix(),aria:'Shuffle car colours'},{id:'spot',label:'Spot',icon:ICON.spot,n:1,fn:()=>this.spot(),aria:'Open an extra parking spot'}]);
+  if(L===1&&!this.arc)toast(big?'Drag the lot to scroll. Tap a car whose arrow is clear':'Tap a car whose arrow has a clear way out');
+  else if(big&&!store.get('lotPanTip',0)){toast('Drag the lot up or down to see all of it')}
+  if(big)store.set('lotPanTip',1);
  },
  gen(){
   const R=this.rows,C=this.cols,occ=Array.from({length:R},()=>Array(C).fill(-1)),vs=[];
@@ -163,7 +170,7 @@ const Lot={
   if(v.h){r=v.r;c=dx>0?v.c+v.len:v.c-1}else{c=v.c;r=dy>0?v.r+v.len:v.r-1}
   while(r>=0&&r<this.rows&&c>=0&&c<this.cols){if(occ[r][c]>=0)return{gap,id:occ[r][c]};r+=dy;c+=dx;gap++}return null},
  gpos(v){const cs=this.cs;return[this.gx+(v.c+(v.h?v.len/2:.5))*cs,this.gy+(v.r+(v.h?.5:v.len/2))*cs]},
- sx(i){const n=this.slotsN,w=52,gap=n>5?6:10,tot=n*w+(n-1)*gap;return(LW-tot)/2+i*(w+gap)+w/2},
+ sx(i){const n=this.slotsN,w=52,gap=n>6?4:n>5?6:10,tot=n*w+(n-1)*gap;return(LW-tot)/2+i*(w+gap)+w/2},
  route(v,slot){const cs=this.cs,[x,y]=this.gpos(v),Lx=this.gx-RM,Rx=this.gx+this.cols*cs+RM,By=this.gy+this.rows*cs+RM,sx=this.sx(slot),p=[[x,y]];
   if(v.dir==='U')p.push([x,STREET]);
   else if(v.dir==='L')p.push([Lx,y],[Lx,STREET]);
@@ -186,14 +193,23 @@ const Lot={
   if(!on.some(r=>r.x1<r.x0&&r.x0>x+20))return 1;return on.some(r=>r.x1>r.x0&&r.x0<x-20)?1:-1},
  openBays(){let n=0;for(let i=0;i<this.slotsN;i++)if(!this.slots[i])n++;return n},
  addIQ(n){this.iq=clamp(this.iq+n,60,200);setPill('IQ '+this.iq)},
- down(p){
+ /* Small: a touch is a tap. Big: drag scrolls the lot, a touch that does not move is a tap. */
+ down(p){if(!this.big)return this.press(p);
+  this.drag={x:p.x,y:p.y,cam:this.cam,moved:false,ok:p.y>366,ly:p.y,lt:performance.now(),v:0};this.camV=0;this.sweep=0;this.hintPan=null},
+ move(p){const d=this.drag;if(!d||!d.ok)return;if(!d.moved&&Math.abs(p.y-d.y)<8)return;d.moved=true;
+  this.cam=clamp(d.cam-(p.y-d.y),0,this.camMax);const now=performance.now(),dt=Math.max(8,now-d.lt)/1000;d.v=lerp(d.v,(d.ly-p.y)/dt,.5);d.ly=p.y;d.lt=now;this.idle=0},
+ up(){const d=this.drag;this.drag=null;if(!d)return;if(!d.moved)this.press({x:d.x,y:d.y});else if(performance.now()-d.lt<90)this.camV=clamp(d.v,-2600,2600)},
+ key(k,dn){if(!this.big||!dn)return false;const v={ArrowDown:1,PageDown:1.8,ArrowUp:-1,PageUp:-1.8}[k];if(!v)return false;this.camV=v*900;this.sweep=0;this.hintPan=null;return true},
+ /* tap at a screen point (or a lot point when world is true) */
+ press(p,world){
   if(this.over)return;this.idle=0;this.hint=null;
-  const c=Math.floor((p.x-this.gx)/this.cs),r=Math.floor((p.y-this.gy)/this.cs);
+  if(this.big&&!world&&p.y<366)return;
+  const c=Math.floor((p.x-this.gx)/this.cs),r=Math.floor((p.y+(world?0:this.cam)-this.gy)/this.cs);
   if(r<0||c<0||r>=this.rows||c>=this.cols)return;
   const id=this.occ[r][c];if(id<0)return;const v=this.vs[id],[dx,dy]=DIRS[v.dir],[x,y]=this.gpos(v);
   const b=this.block(v,this.occ);
   if(b){v.bt=0;v.bd=b.gap*this.cs+this.cs*.14;const o=this.vs[b.id];o.hit=1;o.flash=.7;sfx.honk();this.addIQ(-3);
-   const f=v.len*this.cs/2+b.gap*this.cs;this.fx.text(x+dx*f,y+dy*f-8,'!','#ffd23f',22,.6);return}
+   const f=v.len*this.cs/2+b.gap*this.cs;this.fxL.text(x+dx*f,y+dy*f-8,'!','#ffd23f',22,.6);return}
   const s=this.pickBay(v,x);
   if(s<0){v.bt=0;v.bd=this.cs*.14;toast('No free parking spot');sfx.nope();this.shake=.3;return}
   this.addIQ(v.color===this.want()?1:-2);
@@ -202,18 +218,23 @@ const Lot={
  },
  undo(){if(this.over||this.uses.undo<=0)return;const v=this.hist[this.hist.length-1];
   if(!v||v.res>0||(v.state!=='drive'&&v.state!=='parked')){toast(v?'Too late, passengers are boarding':'Nothing to undo');sfx.nope();return}
-  this.hist.pop();this.slots[v.slot]=null;this.fx.puff(v.x,v.y,'rgba(255,255,255,.9)',8,40,6);
+  this.hist.pop();this.slots[v.slot]=null;(v.y>STREET+40?this.fxL:this.fx).puff(v.x,v.y,'rgba(255,255,255,.9)',8,40,6);
   Object.assign(v,{state:'grid',drop:1,ang:DIRS[v.dir][2],bt:9});this.cleared=false;this.clearT=0;cells(v).forEach(([a,b])=>this.occ[a][b]=v.id);
-  const[x,y]=this.gpos(v);this.fx.puff(x,y,'rgba(255,255,255,.9)',8,40,6);
+  const[x,y]=this.gpos(v);this.fxL.puff(x,y,'rgba(255,255,255,.9)',8,40,6);
   dockSet('undo',--this.uses.undo);this.addIQ(-5);sfx.whoosh()},
  mix(){if(this.over||this.uses.mix<=0)return;
   for(const len of[2,3]){const g=this.vs.filter(v=>v.state==='grid'&&v.len===len),cols=shuffle(g.map(v=>v.color));g.forEach((v,i)=>{v.color=cols[i];v.flash=1})}
   dockSet('mix',--this.uses.mix);this.addIQ(-8);sfx.whoosh();this.hint=null;this.idle=0},
- spot(){if(this.uses.spot<=0)return;this.uses.spot=0;this.slotsN=6;this.over=false;dockSet('spot',0);closeModal();
-  this.fx.puff(this.sx(5),BAYY,'rgba(255,255,255,.9)',12,50,7);this.addIQ(-8);sfx.go()},
+ spot(){if(this.uses.spot<=0)return;this.uses.spot=0;this.slotsN++;this.over=false;dockSet('spot',0);closeModal();
+  this.fx.puff(this.sx(this.slotsN-1),BAYY,'rgba(255,255,255,.9)',12,50,7);this.addIQ(-8);sfx.go()},
  update(dt){
   const cs=this.cs;this.t+=dt;this.idle+=dt;
   if(this.intro>0)this.intro-=dt;if(this.shake>0)this.shake-=dt;
+  if(this.big&&!this.drag){ /* camera: opening sweep from the far end, fling after a drag, glide to an off-screen hint */
+   if(this.sweep>0){this.sweep-=dt;if(this.sweep<=0)this.hintPan=0}
+   if(this.hintPan!=null){this.cam+=(this.hintPan-this.cam)*Math.min(1,dt*3.2);if(Math.abs(this.hintPan-this.cam)<1){this.cam=this.hintPan;this.hintPan=null}}
+   else if(this.camV){this.cam+=this.camV*dt;this.camV*=Math.exp(-4.5*dt);if(Math.abs(this.camV)<10||this.cam<=0||this.cam>=this.camMax)this.camV=0}
+   this.cam=clamp(this.cam,0,this.camMax)}
     for(const v of this.vs){
    if(v.hid&&v.state==='grid'&&!this.block(v,this.occ)){v.hid=false;v.flash=1;v.drop=.4;sfx.pop(5)}
    if(v.bt<1)v.bt+=dt/.3;if(v.hit>0)v.hit-=dt*3.5;if(v.flash>0)v.flash-=dt*2.2;if(v.drop>0)v.drop-=dt*4;if(v.sq>0)v.sq-=dt*4;
@@ -221,7 +242,7 @@ const Lot={
     if(v.s>rt.hold&&this.follow(v))lim=Math.min(lim,Math.max(170,v.spd-2600*dt));
     v.spd=lim;v.s+=v.spd*dt;
     const[x,y,a]=along(rt,v.s);v.x=x;v.y=y;let da=a-v.ang;while(da>Math.PI)da-=TAU;while(da<-Math.PI)da+=TAU;v.ang+=da*Math.min(1,dt*16);
-    v.dust-=v.spd*dt;if(v.dust<=0){v.dust=22;this.fx.puff(x-Math.sin(v.ang)*14,y+Math.cos(v.ang)*14,'rgba(255,255,255,.75)',1,10,3.5)}
+    v.dust-=v.spd*dt;if(v.dust<=0){v.dust=22;(y>STREET+40?this.fxL:this.fx).puff(x-Math.sin(v.ang)*14,y+Math.cos(v.ang)*14,'rgba(255,255,255,.75)',1,10,3.5)}
     if(v.s>=rt.len){v.state='parked';v.ang=0;v.sq=1;sfx.park()}}
    else if(v.state==='leave'){
     v.lt+=dt;
@@ -242,32 +263,33 @@ const Lot={
    if(v.got===v.cap){Object.assign(v,{state:'leave',lt:0,spd:80,x:this.sx(v.slot),y:BAYY,dust:0,freed:false,dx:this.exitSide(this.sx(v.slot))});sfx.go();this.fx.burst(v.x,v.y,[v.color,'#fff',shade(v.color,.4)],16,150);this.fx.text(v.x,v.y+4,'Full!','#fff',17);this.addIQ(1)}
    else sfx.pop(v.got)}}
   this.walkers=this.walkers.filter(w=>w.t<1);
-  this.fx.update(dt);this.fxS.update(dt);
+  this.fx.update(dt);this.fxL.update(dt);this.fxS.update(dt);
   setSub(`Level ${this.level} · ${this.q.length} waiting`);
   if(this.over)return;
-  if(!this.cleared&&!this.vs.some(v=>v.state==='grid')){this.cleared=true;sfx.size();const x=LW/2,y=this.gy+this.rows*cs/2;this.fx.burst(x,y,COL,26,210);this.fx.ring(x,y,30,'#fff')}
+  if(!this.cleared&&!this.vs.some(v=>v.state==='grid')){this.cleared=true;sfx.size();const x=LW/2,y=this.big?522:this.gy+this.rows*cs/2;this.fx.burst(x,y,COL,26,210);this.fx.ring(x,y,30,'#fff')}
   if(this.cleared)this.clearT+=dt;
   if(!this.q.length&&!this.walkers.length){if(!this.winT){sfx.win();this.fxS.confetti()}this.winT+=dt;if(this.winT>1.9)this.win();return}
-  if(this.idle>this.D.hint&&!this.hint)this.hint=this.pickHint();
+  if(this.idle>this.D.hint&&!this.hint){this.hint=this.pickHint();
+   if(this.hint&&this.big&&!this.drag){const y=this.gpos(this.hint)[1]-this.cam;if(y<400||y>660)this.hintPan=clamp(this.gpos(this.hint)[1]-520,0,this.camMax)}}
   const busy=this.walkers.length||this.vs.some(v=>v.state==='drive'||(v.state==='leave'&&!v.freed));
   if(!busy&&!moved&&this.q[0].d<2&&!this.openBays()&&!this.slots.some(v=>v&&v.color===this.q[0].c&&v.res<v.cap))this.lose();
  },
  pickHint(){if(!this.openBays())return null;const w=this.want(),free=this.vs.filter(v=>v.state==='grid'&&!this.block(v,this.occ));
   return free.find(v=>v.color===w)||(this.openBays()>1?free[0]:null)||null},
  lose(){this.over=true;sfx.lose();this.shake=.4;
-  const b=[];if(this.uses.spot>0)b.push({t:'Open a 6th spot',p:1,f:()=>this.spot()});
+  const b=[];if(this.uses.spot>0)b.push({t:this.big?'Open a 7th spot':'Open a 6th spot',p:1,f:()=>this.spot()});
   if(this.arc){if(!b.length){AP.arcade.end(false);return}b.push({t:'Give up this round',f:()=>AP.arcade.end(false)})}
   else b.push({t:'Retry level',p:!this.uses.spot,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''});
   modal({title:'Lot jammed',text:'Every spot is taken and nobody at the front of the line has a ride.',btns:b})},
  win(){this.over=true;const iq=this.iq;if(this.arc){AP.arcade.end(true,iq);return}
   const best=Math.max(iq,store.get('lotBest',0));store.set('lotBest',best);
-  this.level++;store.set('lotLevel',this.level);
+  this.level++;store.set(this.lvKey(),this.level);
   const rank=iq>=150?'Certified genius':iq>=130?'Traffic whisperer':iq>=110?'Solid valet':'Bumper-car enthusiast';
   modal({title:'Lot cleared!',big:'IQ '+iq,text:`${rank}. All ${this.total} passengers got a ride.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  drawScene(g,o){ /* static ground: plaza, conveyor, bays, roads */
   const{Lx,Rx,By}=o;
   g.fillStyle='#a9db8c';g.fillRect(-20,240,LW+40,LH);
-  g.fillStyle='rgba(255,255,255,.08)';for(let y=366;y<LH;y+=44)g.fillRect(-20,y,LW+40,22);
+  g.fillStyle='rgba(255,255,255,.08)';for(let y=322-(this.cam%44);y<LH;y+=44)g.fillRect(-20,y,LW+40,22);
   g.fillStyle='#f4efe6';g.fillRect(-20,-20,LW+40,272);
   g.strokeStyle='rgba(120,95,60,.09)';g.lineWidth=1;g.beginPath();for(let x=-8;x<=LW;x+=28){g.moveTo(x,0);g.lineTo(x,252)}for(let y=6;y<=252;y+=28){g.moveTo(0,y);g.lineTo(LW,y)}g.stroke();
   g.lineJoin='round';g.lineCap='butt';
@@ -279,6 +301,9 @@ const Lot={
  },
  draw(g){
   const cs=this.cs,t=this.t,Wd=this.cols*cs,Hd=this.rows*cs,Lx=this.gx-RM,Rx=this.gx+Wd+RM,By=this.gy+Hd+RM;
+  const big=this.big,cam=this.cam;
+  /* everything in the lot is drawn through L0(): shifted by the camera and, in Big, cut off where it would slide under the street */
+  const L0=noClip=>{g.save();if(big&&!noClip){g.beginPath();g.rect(-40,366,LW+80,LH);g.clip()}g.translate(0,-cam)};
   g.save();if(this.shake>0)g.translate(Math.sin(t*70)*this.shake*8,0);
   this.drawScene(g,{Lx,Rx,By});
   bush(g,22,206,12);bush(g,44,236,9);bush(g,378,238,9);
@@ -305,40 +330,52 @@ const Lot={
    if(em){g.fillStyle='rgba(255,255,255,.1)';label(g,'P',x,BAYY,22,'rgba(255,255,255,.16)','',0)}}
   /* street + ring road */
   const ring=()=>{g.beginPath();g.moveTo(Lx,STREET);g.arcTo(Lx,By,Rx,By,16);g.arcTo(Rx,By,Rx,STREET,16);g.lineTo(Rx,STREET)};
-  g.lineCap='butt';ring();g.strokeStyle='#93a0b5';g.lineWidth=PW;g.stroke();ring();g.strokeStyle='#59627a';g.lineWidth=PW-4;g.stroke();
+  g.lineCap='butt';L0();ring();g.strokeStyle='#93a0b5';g.lineWidth=PW;g.stroke();ring();g.strokeStyle='#59627a';g.lineWidth=PW-4;g.stroke();g.restore();
   g.fillStyle='#93a0b5';g.fillRect(-20,330,LW+40,36);g.fillStyle='#59627a';g.fillRect(-20,332,LW+40,32);
   g.fillStyle='#59627a';g.fillRect(Lx-PW/2+2,STREET,PW-4,18);g.fillRect(Rx-PW/2+2,STREET,PW-4,18);
-  g.strokeStyle='rgba(255,255,255,.35)';g.lineWidth=1.6;g.setLineDash([9,9]);g.beginPath();g.moveTo(-20,STREET);g.lineTo(LW+20,STREET);g.stroke();ring();g.stroke();g.setLineDash([]);
+  g.strokeStyle='rgba(255,255,255,.35)';g.lineWidth=1.6;g.setLineDash([9,9]);g.beginPath();g.moveTo(-20,STREET);g.lineTo(LW+20,STREET);g.stroke();L0();ring();g.stroke();g.restore();g.setLineDash([]);
   /* lot surface */
+  L0();
   g.fillStyle='rgba(30,40,60,.18)';rr(g,this.gx-5,this.gy-3,Wd+10,Hd+10,11);g.fill();
   g.fillStyle='#d6dce7';rr(g,this.gx-5,this.gy-5,Wd+10,Hd+10,11);g.fill();
   g.strokeStyle='#bcc5d4';g.lineWidth=2;rr(g,this.gx-4,this.gy-4,Wd+8,Hd+8,10);g.stroke();
   g.strokeStyle='rgba(255,255,255,.8)';g.lineWidth=1.6;g.lineCap='round';g.beginPath();
   for(let r=1;r<this.rows;r++)for(let c=1;c<this.cols;c++){const x=this.gx+c*cs,y=this.gy+r*cs;g.moveTo(x-3,y);g.lineTo(x+3,y);g.moveTo(x,y-3);g.lineTo(x,y+3)}g.stroke();
-  if(this.cleared){const a=clamp(this.clearT*3,0,1),s=1+(1-smooth(a))*.6,x=LW/2,y=this.gy+Hd/2;g.save();g.globalAlpha=a;g.translate(x,y-8);g.scale(s,s);
+  if(this.cleared){const a=clamp(this.clearT*3,0,1),s=1+(1-smooth(a))*.6,x=LW/2,y=big?530+cam:this.gy+Hd/2;g.save();g.globalAlpha=a;g.translate(x,y-8);g.scale(s,s);
    g.fillStyle='#2ed573';dot(g,0,0,34);g.strokeStyle='#fff';g.lineWidth=8;g.lineCap=g.lineJoin='round';g.beginPath();g.moveTo(-15,1);g.lineTo(-4,12);g.lineTo(16,-11);g.stroke();
    label(g,'Lot empty!',0,56,22,'#fff','#2b1d3a',5);g.restore()}
   /* cars in the lot */
   const want=this.want(),W0=cs*.74,hv=this.hint&&this.hint.state==='grid'?this.hint:null;
   for(const v of this.vs){if(v.state!=='grid')continue;
-   let[x,y]=this.gpos(v);const[dx,dy,ang]=DIRS[v.dir];
+   let[x,y]=this.gpos(v);const[dx,dy,ang]=DIRS[v.dir];if(big&&(y-cam<300||y-cam>830))continue;
    if(v.bt<1){const o=Math.sin(v.bt*Math.PI)*v.bd;x+=dx*o;y+=dy*o}
    if(v.hit>0){const o=Math.sin(v.hit*20)*v.hit*2.5;x+=dy*o;y+=dx*o}
    const sc=1+Math.max(0,v.drop)*.35+(v===hv?.04+.04*Math.sin(t*7):0);
    if(v===hv){g.save();g.translate(x,y);g.rotate(ang);g.strokeStyle=`rgba(255,255,255,${.6+.4*Math.sin(t*7)})`;g.lineWidth=3;rr(g,-W0/2-3,-(v.len*cs-cs*.2)/2-3,W0+6,v.len*cs-cs*.2+6,W0*.36);g.stroke();g.restore()}
    car(g,x,y,ang,W0,v.len*cs-cs*.2,v.hid?'#8a93a6':v.color,{big:v.len===3,arrow:1,flash:v.flash,sx:sc,sy:sc,alpha:1-Math.max(0,v.drop)*.5,glow:v.color===want&&!v.hid&&v!==hv?.4+.25*Math.sin(t*5):0});
    if(v.hid){const k=v.len*cs/2-cs*.42,bx=x-dx*k,by=y-dy*k;g.fillStyle='#2b1d3a';dot(g,bx,by,cs*.24);g.fillStyle='#ffd23f';dot(g,bx,by,cs*.19);label(g,'?',bx,by+.5,cs*.3,'#2b1d3a','',0)}}
+  g.restore();
+  if(big&&this.camMax>0){ /* shadow under the street, scroll thumb, and a pointer to a needed car that is off screen */
+   if(cam>1){const sh=g.createLinearGradient(0,366,0,380);sh.addColorStop(0,'rgba(20,25,45,.28)');sh.addColorStop(1,'rgba(20,25,45,0)');g.fillStyle=sh;g.fillRect(-20,366,LW+40,14)}
+   const vh=328,th=Math.max(40,316*vh/(vh+this.camMax)),ty=372+(316-th)*cam/this.camMax;g.fillStyle='rgba(43,29,58,.14)';rr(g,LW-7,372,4,316,2);g.fill();g.fillStyle='rgba(43,29,58,.5)';rr(g,LW-7,ty,4,th,2);g.fill();
+   let up=false,dn=false,vis=false;for(const v of this.vs){if(v.state!=='grid'||v.hid||v.color!==want||this.block(v,this.occ))continue;const y=this.gpos(v)[1]-cam;if(y<372)up=true;else if(y>690)dn=true;else vis=true}
+   if(!vis&&(up||dn)&&want){const y=dn?676:386,d=dn?1:-1,b=Math.sin(t*6)*2.5*d;g.fillStyle='rgba(20,25,45,.3)';rr(g,LW/2-21,y-11+b+2,42,22,11);g.fill();g.fillStyle=want;rr(g,LW/2-21,y-11+b,42,22,11);g.fill();
+    g.strokeStyle='#fff';g.lineWidth=3.2;g.lineCap=g.lineJoin='round';g.beginPath();g.moveTo(LW/2-7,y-3*d+b);g.lineTo(LW/2,y+4*d+b);g.lineTo(LW/2+7,y-3*d+b);g.stroke()}}
   /* cars on the road and in bays */
   for(const v of this.vs){
-   if(v.state==='drive'){const[w,l,u]=this.dims(v);car(g,v.x,v.y,v.ang,w,l,v.color,{big:v.len===3,arrow:clamp(1-u*2.2,0,1)})}
+   if(v.state==='drive'){const[w,l,u]=this.dims(v),o={big:v.len===3,arrow:clamp(1-u*2.2,0,1)};
+    /* in the lot a moving car scrolls with it; from the street edge up it is on the fixed part of the screen */
+    if(v.y>STREET+40){if(!big||(v.y-cam>300&&v.y-cam<830)){L0(cam<.5);car(g,v.x,v.y,v.ang,w,l,v.color,o);g.restore()}}
+    else{if(cam>.5)o.alpha=clamp((STREET+40-v.y)/22,0,1);car(g,v.x,v.y,v.ang,w,l,v.color,o)}}
    else if(v.state==='parked'||v.state==='leave'){const q=Math.max(0,v.sq),x=v.state==='parked'?this.sx(v.slot):v.x,y=v.state==='parked'?BAYY:v.y;
     car(g,x,y,v.ang,PW-2,v.len===3?66:54,v.color,{big:v.len===3,seats:{cap:v.cap,got:v.got},sx:1+q*.08,sy:1-q*.06})}
    if(v.state==='parked'){const x=this.sx(v.slot);g.fillStyle='rgba(20,25,45,.3)';dot(g,x+15,BAYY+27,9.5);g.fillStyle='#fff';dot(g,x+15,BAYY+26,9.5);
     g.font='800 12px Nunito,sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillStyle=shade(v.color,-.45);g.fillText(v.cap-v.got,x+15,BAYY+26.5)}
   }
   for(const w of this.walkers){const u=Math.min(1,w.t),[tx,ty]=this.seatXY(w.v,w.i),x=lerp(200,tx,smooth(u)),y=lerp(250,ty+5,u)-Math.sin(u*Math.PI)*18;blit(g,pspr(w.c),x,y,lerp(1.15,.7,clamp((u-.55)/.45,0,1))+Math.sin(u*Math.PI)*.15)}
+  L0();this.fxL.draw(g);g.restore();
   this.fx.draw(g);
-  if(hv){const[x,y]=this.gpos(hv),pr=Math.max(0,Math.sin(t*5));hand(g,x,y,pr);if(pr>.9&&Math.sin((t-.02)*5)<=.9*1)this.fx.ring(x,y,10,'rgba(255,255,255,.9)')}
+  if(hv){const[x,y]=this.gpos(hv),pr=Math.max(0,Math.sin(t*5));if(!big||(y-cam>372&&y-cam<700))hand(g,x,y-cam,pr);if(pr>.9&&Math.sin((t-.02)*5)<=.9*1)this.fxL.ring(x,y,10,'rgba(255,255,255,.9)')}
   g.restore();
   this.fxS.draw(g);
   if(this.intro>0){const a=clamp(this.intro*2,0,1),s=1+Math.max(0,this.intro-1.4)*2;g.globalAlpha=a;g.save();g.translate(LW/2,300);g.scale(s,s);label(g,'Level '+this.level,0,0,46,'#fff','#2b1d3a',9);g.restore();g.globalAlpha=1}
@@ -360,5 +397,7 @@ const Lot={
   car(g,276,140,0,34,56,COL[2],{arrow:1});
  }
 };
-AP.register('lot',Lot,{title:'Lot Rush',blurb:"Tap a car and it drives out along its arrow, if nothing's in the way. It parks, and the crowd of matching colour climbs in. Run out of parking spots and everyone's stuck."});
+AP.register('lot',Lot,{title:'Lot Rush',blurb:"Tap a car and it drives out along its arrow, if nothing's in the way. It parks, and the crowd of matching colour climbs in. Run out of parking spots and everyone's stuck.",big:true});
+/* mouse wheel scrolls the Big lot */
+AP.$('#cv').addEventListener('wheel',e=>{if(AP.getScene&&AP.getScene()===Lot&&Lot.big&&Lot.camMax>0){Lot.cam=clamp(Lot.cam+e.deltaY,0,Lot.camMax);Lot.camV=0;Lot.sweep=0;Lot.hintPan=null;e.preventDefault()}},{passive:false});
 })();

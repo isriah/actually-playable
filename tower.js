@@ -50,24 +50,27 @@ function greedy(kind){return(lv,s,mv)=>{const fl=lv.towers[s.t].floors,P=s.P,
 const randomPol=R=>(lv,s,mv)=>{const fl=lv.towers[s.t].floors,ok=mv.filter(i=>outcome(fl[i],s.P)>=0);const a=ok.length?ok:mv;return a[Math.floor(R()*a.length)]};
 
 /* every power the hero can leave tower t with (or bring to the boss), entering with P; best first */
-function exits(lv,t,P){const out=new Set(),fl=lv.towers[t].floors;
- (function rec(s){for(const i of legal(lv,s)){if(fl[i].type==='boss'){out.add(s.P);continue}const c=copy(s),r=step(lv,c,i).r;if(r==='dead')continue;if(r==='next')out.add(c.P);else rec(c)}})({t,alive:fl.map(()=>true),P,keys:0,cnt:lv.flood||0});
+function exits(lv,t,P){const out=new Set(),fl=lv.towers[t].floors,seen=new Set();
+ (function rec(s){const k=s.alive.map(a=>a?1:0).join('')+'|'+s.cnt+'|'+s.keys+'|'+s.P;if(seen.has(k))return;seen.add(k);
+  for(const i of legal(lv,s)){if(fl[i].type==='boss'){out.add(s.P);continue}const c=copy(s),r=step(lv,c,i).r;if(r==='dead')continue;if(r==='next')out.add(c.P);else rec(c)}})({t,alive:fl.map(()=>true),P,keys:0,cnt:lv.flood||0});
  return[...out].sort((a,b)=>b-a)}
 /* near-miss table: what reaches the boss if each tower is played best, second best or third best (all combinations), best first */
 function near(lv){const n=lv.towers.length,res=[],memo={},ex=(t,P)=>memo[t+'|'+P]||(memo[t+'|'+P]=exits(lv,t,P));
  (function rec(t,P){if(t===n){res.push(P);return}const e=ex(t,P);for(let r=0;r<3;r++)rec(t+1,e.length?e[Math.min(r,e.length-1)]:0)})(0,lv.P0);return res.sort((a,b)=>b-a)}
 const FLOORS=[[3],[4],[4],[5],[5],[3,4],[4,4],[4,5],[5,5],[5,5],[5,6],[5,6],[6,6],[4,4,5],[4,5,5],[5,5,5],[5,5,6],[5,6,6],[6,6,6],[6,6,7]];
+/* Big boards: taller towers (up to 10 floors) and more of them, about 2-2.5x the moves of the same Small level */
+const FLOORS_BIG=[[7],[8],[9],[10],[10],[7,8],[8,9],[9,10],[7,7,8],[7,8,8],[8,8,9],[8,8,9],[8,9,9],[7,7,8,8],[7,8,8,9],[8,8,8,9],[8,8,9,9],[8,9,9,10],[9,9,10,10],[9,10,10,10]];
 const MUST={3:'plus',4:'x2',5:'half',7:'spikes',9:'key',10:'thief'};
 /* difficulty dials, level 1 (gentle) to 20 (hard), then held. Arcade rounds use shorter towers. */
-function dial(L,arc){const l=clamp(L,1,20),u=(l-1)/19,pool=[];
+function dial(L,arc,big){const l=clamp(L,1,20),u=(l-1)/19,pool=[];
  if(l>=3)pool.push('plus','plus');if(l>=4)pool.push('x2','x2');if(l>=5)pool.push('half','half');
  if(l>=7)pool.push('spikes','spikes');if(l>=9)pool.push('key');if(l>=10)pool.push('thief');
- let fl=FLOORS[l-1];if(arc)fl=l<3?[3]:l<6?[4]:l<9?[5]:l<13?[3,4]:[4,4];
+ let fl=(big?FLOORS_BIG:FLOORS)[l-1];if(arc)fl=l<3?[3]:l<6?[4]:l<9?[5]:l<13?[3,4]:[4,4];
  return{fl,pool,must:arc?null:MUST[L],flood:l>=17?2:l>=12?3:0,
   q:l<=5?[1,.9,.8,.65,.5][l-1]:.5*Math.exp(-(l-5)*.19),   /* share of careless (random but not suicidal) orders that still win */
   lo:lerp(.5,.8,u),                                        /* boss is at least this share of the best possible power */
   near:fl.length>1?clamp(lerp(.85,.25,(l-6)/14)+(MUST[l]||l===12||l===14||l===17?.1:0),.2,.9):null, /* share of near-best lines (see near) that still beat the boss */
-  greedy:l>=5,gpick:l>=5,maxP:l<6?200:l<12?500:999,p0:[3+Math.floor(l/4),8+Math.floor(l/3)]}}
+  greedy:l>=5,gpick:l>=5,maxP:big?(l<6?2000:l<12?5000:9999):l<6?200:l<12?500:999,big:!!big,p0:[3+Math.floor(l/4),8+Math.floor(l/3)]}}
 function build(R,D,L){const ri=(a,b)=>a+Math.floor(R()*(b-a+1)),rf=(a,b)=>a+R()*(b-a),sh=a=>{for(let i=a.length-1;i>0;i--){const j=ri(0,i);[a[i],a[j]]=[a[j],a[i]]}return a};
  const lv={P0:ri(D.p0[0],D.p0[1]),towers:[],flood:D.flood};let P=lv.P0;
  for(let ti=0;ti<D.fl.length;ti++){const n=D.fl[ti],last=ti===D.fl.length-1,m=last?n-1:n,types=[];
@@ -140,12 +143,44 @@ const ASEED=[1,2,3,4,5,6,7,8].map(s=>s*7919%99999),TY={e:'enemy',p:'plus',x:'x2'
 function unbake(str){const[P0,flood,B,opt,tw,path,wr,ns,gr]=str.split(';');
  return{P0:+P0,towers:tw.split('|').map(t=>({floors:t.split(',').map(c=>{const m=/^([a-z])(\d*)(K?)(L?)$/.exec(c),f={type:TY[m[1]]};if(m[2])f.n=+m[2];if(m[3])f.key=true;if(m[4])f.lock=true;return f})})),
   flood:+flood,B:+B,opt:+opt,path:[...path].map(Number),wr:+wr,ns:+ns,greedy:gr.split(',').map(Number)}}
-function baked(L,arc,seed){if(!arc)return seed===L&&BAKE_SOLO[L-1]?unbake(BAKE_SOLO[L-1]):null;
+/* Big boards, baked the same way (seed = level); levels past 30 cycle through 21-30 */
+const BAKE_BIG=["3;0;35;36;e2,e11,e12,e3,e3,e2,b35;0345126;1;0;36,36,36",
+ "4;0;28;29;e1,e6,e9,e2,e2,e3,e2,b28;03124567;1;0;29,29,29",
+ "5;0;193;194;p3,e51,e10,p55,e7,e28,e6,e29,b193;031245678;1;0;194,194,194",
+ "4;0;244;404;e44,p44,e40,e16,e10,x,e4,e2,p38,b244;1023467859;0.63;0;404,404,288",
+ "6;0;55;99;e2,e2,p3,e2,e10,p10,e35,h,x,b55;7012345869;0.4375;0;52,52,44",
+ "9;0;1318;1358;e8,p13,e15,p7,h,e8,e18|e32,e294,e162,x,p19,e144,e510,b1318;410235604321567;0.3725;0.8888888888888888;1290,1290,1258",
+ "7;0;223;234;e2,e8,h,e1,e3,e5,p4,s4|p39,e11,e10,h,e55,e35,e30,e42,b223;37260415301245678;0.38;0.8888888888888888;116,116,116",
+ "5;0;265;272;e3,e2,h,s1,e1,e1,e2,x,s1|e54,e22,p20,e6,p47,h,e69,e13,e31,b265;2410567385213046789;0.2375;0.7777777777777778;137,137,134",
+ "6;0;1926;2020;e7,x,kK,h,e2L,e7,e10|e37,x,e166,e135,e21,h,e60|p148,h,e88,e385,e653L,e498,kK,b1926;2405361465012310235647;0.1775;0.8148148148148148;1000,1000,1000",
+ "8;0;1761;1879;e8,t12,e3,e6,e9,p6,s4|h,e82,e25,p33,x,e8,e15,t101|h,e228,e244,e335,e471,e190,p287,b1761;20134560325614706123457;0.235;0.7777777777777778;920,920,888",
+ "5;0;4454;4656;x,e9K,e43,s21,x,e41L,e4,e11|s127,e112,h,p87,e61,e63,p84,e39|e715,p526,e535,e369,e1142,h,p655,e488,b4454;6017423502341567510234678;0.1075;0.5925925925925926;2297,2297,2289",
+ "11;3;3259;3495;e4,x,s3,e20,e11,e5,p8,p7|s37L,e321,e22,x,h,e44,e35K,e61|e227,e683,e847,e740,e177,h,e459,s304,b3259;5436712567311234678;0.015;0.7037037037037037;1899,1613,1554",
+ "9;3;1790;2164;h,e4,e3,e9,e3,s3,e2,p8|e141,p35,e17,e58,s132,e50,e65,p14,e108|x,h,s173,s238,e303,e231,e172,e279,b1790;12346712356784702568;0.0125;0.5555555555555556;512,512,1582",
+ "12;3;1727;2083;e3,e5,p5,s2,h,e2,e5|e12K,e42,p12,e46,e66,p8,e74L|e87K,t152L,s80,e121,e60,e130,h,s88|e308K,e296,e614,e651L,s518,p115,e443,b1727;3421560253460234570234567;0.0625;0.6049382716049383;0,0,0",
+ "12;3;872;944;p16,e12,e10,e5,s14,e10,e16|e49,p22,p7,t50,h,e8,h,e26|e16,e9K,e12,p19,e58L,h,h,e31|s43,s108,e73,e221,e275,e74,t454,e159,b872;0124560124575013470253478;0.01;0.4691358024691358;0,774,773",
+ "7;3;3952;4721;e21,s49,e3,e25,e9L,p34,e5K,x|e64,e51,s19,e81,e105,p83,h,h|e325,e143,e132,s438,e539,p335,e245,h|e937,e565,t465,e333,p541,s352,e493,h,b3952;5036476013450124560134568;0.005;0.41975308641975306;1859,1031,1026",
+ "12;2;3177;4219;e2,e6,h,e2,h,p3,e2,e4|e78,s71,e78,p158,e22,e41,s139,e143|p618,t280,e229,e412,e110,s89,p149,e310K,e378L|e550,e868,s818,h,t653,s580,e882,e666,b3177;0135673025670236780145678;0.015;0.48148148148148145;927,767,870",
+ "14;2;2309;2397;e8,t8,e2,e3,h,e8,x,p2|x,e35,e45,e26,e15,h,p69,s19,e78|e120,e144,e60,h,e94,h,e305,e86,s93|e593,e186,e231,t220,h,e192,s315,p169,p350,b2309;0235762034680146780235789;0;0.3333333333333333;663,810,438",
+ "11;2;3275;3605;h,e6,s4,e14,s8,e9,e7,t18,e3|x,e25K,e120,p21,s68,e138L,h,e31,e10|e324,e277,e689,s236,s141,e101,h,e225,e185,h|x,e203,h,e51,e238,s917,e420,e206,h,b3275;12536813725802495781034679;0;0.2962962962962963;0,0,0",
+ "8;2;1288;1294;e16,h,e9,e7,e3,h,x,s13,t15|e4,e8,h,e2,e5,e4,s6,e2,t6,h|h,h,e9,e5,e12,p7,p13,e65,e29,e62|s349,p130,e157,t375,p147,e100,e86,e431,e101,b1288;324678891345724567891245789;0;0.24691358024691357;1228,0,0",
+ "10;2;6836;7070;h,e5,h,s4,s13,e7,e9,p12,e19|e47,s56L,s9,x,e83K,h,h,e59,e24,e9|e233,p99,t159,e123,s102,h,h,e191,e58,e44|e778,h,e517,e408,x,e568,s308,e387,e180,b6836;135678043278901347890257849;0;0.24691358024691357;4584,0,2352",
+ "12;2;3961;4059;h,e2,e2,p5,t2,s3,e1,e1,h|e4,t8,h,kK,s13,e11,e24,hL,e6,e8|x,t93,e19K,e560L,e139,x,p151,e36,e66,s524|x,e1054,e703,s354,e609,s258,h,e289,e177,b3961;123467013568926485392045789;0;0.24691358024691357;1579,810,600",
+ "13;2;5660;7294;e14,e17,e13,p3,x,e10,t29,kK,p36L|e78,e65,h,e13,e30,s59,e144,e75,h,p44|e76,e142,e18,e394,e34,e183,h,t98,h,s50|e572,e2184,p303,s1538,e188,e1611,e1650,h,e391,b5660;512784013467976134592851469;0;0.24691358024691357;0,0,0",
+ "13;2;8978;9054;s3,p3,e3,e7,kK,e2L,e7,h,s4|h,p10,s5,s11,p29,h,e14,e9,e26,e2|p24,h,e47,e25,p39,e72,e105,e146,h,e41|x,e752,x,s617,e1030,p557,e1388,h,e664,b8978;123468124678923456795062489;0;0.24691358024691357;2313,2313,6026",
+ "8;2;2975;3083;h,h,e2,e2L,s2,s2,e2,kK,e1|e2,x,s4,s4,h,h,e2,e8,x,e1|e89,e29,e80,x,h,e223,e20,s190,e50,s154|e345,e335,p143,e890,h,e1027,s420,e231,h,b2975;246738013679880235690135679;0;0.24691358024691357;0,0,0",
+ "8;2;3016;3133;e2,x,h,e19,p7,s24L,e4,kK,e19|e5,p8,h,e12,e4L,e18,e13,t15,h,kK|s36,p53,e14,p13,e39,e152,x,h,e110,s12|x,e92,h,h,s338,e535,s246,e434,e297,b3016;461378013567912458695046789;0;0.24691358024691357;852,850,2156",
+ "9;2;1236;1285;e1,e4,e3,e1,s7,s2,h,e4,h|h,t4,p8,e4,e2,e3,e4,h,e3,e3|h,e24L,kK,h,e10,s22,e21,e3,e13,e2|e793,e78,e86,e215,x,e204,h,p48,s49,b1236;361257234568921467892735489;0;0.24691358024691357;335,454,272",
+ "12;2;8347;8515;h,t8,e9,e6,p3,h,e13,e9,e5|p23,s43,h,t70,e19,e11,e66,h,e56,e73|e251,s76,e44,e251,p336,e79,h,e218,s358,p55|x,e295,e492,p451,e1034,s704,e767,s610,e2333,b8347;234678204568906345794023689;0;0.24691358024691357;5162,5006,5438",
+ "11;2;7289;7449;e50,p6,kK,e7,e47L,e9,x,e29,t100|e170,e66,p24,e152,t164,e46,h,e41,h,e34|x,e296,e894,s479,h,e437,e127,e315,e554,h|t2476,h,h,e1495,e703,p1261,e1022,e314,p318,b7289;235647106357902956783456789;0;0.24691358024691357;5743,0,0",
+ "11;2;7705;7802;e11,p5,p11,e10,e13,e12,e29,h,t23|e98,e68,s39,e42,h,e26,e38,e19,t114,x|h,t135,e54,s71,s85,e78,e220,e69,e510,h|e2125,hL,e1878,e7012,e960,p277,p447,e849,kK,b7705;723456103567939256784025679;0;0.24691358024691357;4970,0,0"];
+function baked(L,arc,seed,big){if(big){const j=L<=30?L-1:20+(L-31)%10;return!arc&&seed===L&&BAKE_BIG[j]?unbake(BAKE_BIG[j]):null}
+ if(!arc)return seed===L&&BAKE_SOLO[L-1]?unbake(BAKE_SOLO[L-1]):null;
  const j=ASEED.indexOf(seed),row=BAKE_ARC[L-2];return j>=0&&row?unbake(row.split('/')[j]):null}
 const CACHE={};
-function gen(L,arc,seed){const ck=L+'|'+(arc?1:0)+'|'+seed;if(CACHE[ck])return CACHE[ck];
- {const b=baked(L,arc,seed);if(b)return CACHE[ck]=b}
- const D=dial(L,arc),N=400;let best=null;
+function gen(L,arc,seed,big){big=!!big&&!arc;const ck=L+'|'+(arc?1:0)+'|'+seed+(big?'|B':'');if(CACHE[ck])return CACHE[ck];
+ {const b=baked(L,arc,seed,big);if(b)return CACHE[ck]=b}
+ const D=dial(L,arc,big),N=400;let best=null;
  for(let a=0;a<260;a++){const R=rng32(seed*9973+a*131+7),lv=build(R,D,L);if(!lv)continue;
   const sol=solve(lv,init(lv));if(sol.P<2||sol.P>D.maxP)continue;
   const fin=[],rp=randomPol(R);for(let k=0;k<N;k++)fin.push(play(lv,rp));fin.sort((x,y)=>y-x);
@@ -309,23 +344,24 @@ function hut(g,x,gy,spin,t,afloat){ /* the hero's rolling tower */
    ===================================================================================== */
 const WORDS=['BONK!','POW!','WHAM!','BOP!','THWACK!'];
 const TIPS={1:['Tap a floor to send your hero in.','Only fight numbers smaller than yours!'],2:['Clear every floor.','The boss only comes out last.'],3:['Potions and hammers add','straight to your number.'],4:['The ×2 chest doubles you.','When you open it matters.'],5:['The ÷2 curse halves you, and it','has to be cleared too. Pick your moment.'],6:['Two towers now. What you finish','the first with, you bring to the second.'],7:['Spikes cost a fixed amount.','Before or after a ×2?'],9:['A barred floor needs the key','from another floor.'],10:['The thief steals a fixed amount.','Don\'t meet him when you\'re nearly broke.'],12:['Rising flood: every 3 moves the','lowest floor is washed away.'],14:['Three towers. Squeeze the most','out of each one.'],17:['The flood is faster now:','a floor every 2 moves.']};
+const TIPS_BIG={9:['Three towers now, and a barred floor','needs the key from another floor.'],14:['Four towers. Squeeze the most','out of each one.']};
 const Tower={
  logic:{gen,baked,solve,step,legal,init,play,greedy,dial,outcome,copy,exits,near},
  bestLine(){const b=store.get('towerStars',0);return b?b+' stars':''},
- begin(arc){this.arc=arc||null;this.level=arc?clamp(arc.level+1,2,14):store.get('towerLevel',1);this.seed=arc?ASEED[rnd(0,ASEED.length-1)]:this.level;this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lk=this.big&&AP.lvKey?AP.lvKey('tower'):'towerLevel';this.level=arc?clamp(arc.level+1,2,14):store.get(this.lk,1);this.seed=arc?ASEED[rnd(0,ASEED.length-1)]:this.level;this.setup()},
  setup(){
-  const L=this.level,lv=this.lv=gen(L,!!this.arc,this.seed);
+  const L=this.level,lv=this.lv=gen(L,!!this.arc,this.seed,this.big);
   this.s=init(lv);this.t=0;this.ev=[];this.fx=new FX();this.fxS=new FX();
   this.P=lv.P0;this.dP=lv.P0;this.pop=0;this.tint=0;this.ouch=0;this.cheer=0;this.keysV=0;
   this.vt=0;this.cam=0;this.camFrom=0;this.camTo=0;this.camT=1;this.spin=0;
   this.mv=null;this.pending=null;this.busy=0;this.over=false;this.dead=false;this.winT=0;this.slow=0;this.shake=0;this.intro=1.5;
   this.idle=0;this.hint=null;this.drag=null;this.moves=0;this.tickT=0;
   this.h={x:HX,y:HOME};
-  this.tw=lv.towers.map((tw,k)=>{const n=tw.floors.length,fh=Math.round(clamp(470/n,58,84)),es=tw.floors.filter(f=>f.type==='enemy').map(f=>f.n).sort((a,b)=>a-b);
+  this.tw=lv.towers.map((tw,k)=>{const n=tw.floors.length,fh=Math.round(clamp(470/n,this.big?44:58,84)),es=tw.floors.filter(f=>f.type==='enemy').map(f=>f.n).sort((a,b)=>a-b);
    const vf=tw.floors.map((f,i)=>({f,i,y:GY-i*fh,vy:0,alive:true,sink:false,gone:false,hitT:-1,atk:-1,unl:-1,shk:0,ph:i*1.7+k,
     tier:f.type==='enemy'?(es.length>1?es.indexOf(f.n)/(es.length-1):.5):1}));
    return{vf,fh,pi:k%3,roofY:GY-n*fh,roofVy:0,ruin:0,last:k===lv.towers.length-1}});
-  this.tip=this.arc?null:TIPS[L]||null;
+  this.tip=this.arc?null:(this.big&&TIPS_BIG[L])||TIPS[L]||null;
   hud('Floor It','','');this.refreshHud();
  },
  refreshHud(){const lv=this.lv,n=lv.towers.length;setSub(`Level ${this.level}`+(n>1?` · Tower ${Math.min(this.s.t,n-1)+1} of ${n}`:''));
@@ -379,7 +415,7 @@ const Tower={
   modal({title,text,btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  win(){const lv=this.lv,pre=this.s.P-lv.B,r=lv.opt-1>lv.B?(pre-lv.B-1)/(lv.opt-lv.B-1):1,st=pre>=lv.opt?3:r>=.5?2:1;
   if(this.arc){AP.arcade.end(true,clamp(70+this.level*6+st*10,60,200));return}
-  store.set('towerStars',store.get('towerStars',0)+st);this.level++;this.seed=this.level;store.set('towerLevel',this.level);
+  store.set('towerStars',store.get('towerStars',0)+st);this.level++;this.seed=this.level;store.set(this.lk,this.level);
   modal({title:'Floored!',stars:st,text:`You hit the boss (${lv.B}) with ${pre}.`+(st===3?' That was the best possible order.':` The best order brings ${lv.opt}.`),btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  update(dt){
   if(this.slow>0){this.slow-=dt;dt*=.35}
@@ -504,5 +540,5 @@ const Tower={
   const num=cyc?(u>.42?'15':'6'):(u>.42?'10':'6');g.save();g.translate(hx,hyy-80);const ps=u>.42&&u<.6?1+Math.sin((u-.42)/.18*Math.PI)*.35:1;g.scale(ps,ps);badge(g,num,0,0,26,'#2e86ff');g.restore();
   g.restore();g.restore()}
 };
-AP.register('tower',Tower,{title:'Floor It',blurb:"Leap into a tower floor and bonk whoever's inside, as long as your number is bigger. Win and their number joins yours. Chests double you, curses halve you, and the boss waits on top. The order is everything."});
+AP.register('tower',Tower,{big:true,title:'Floor It',blurb:"Leap into a tower floor and bonk whoever's inside, as long as your number is bigger. Win and their number joins yours. Chests double you, curses halve you, and the boss waits on top. The order is everything."});
 })();

@@ -4,7 +4,10 @@
 const{LW,LH,TAU,COL,clamp,lerp,store,rr,dot,ell,label,sfx,FX,toast,modal,hud,setSub,setPill}=AP;
 const G=1300,H=1/120,PR=5,SP=5,CR=15,IR=4,GY=545,RR=11;
 /* the world is WW units wide and drawn S times bigger, so Pip is ~45px on the 400px canvas; WT/WB are the world y of the HUD line and the canvas bottom */
-const WW=270,S=LW/WW,GYS=606,WT=GY-(GYS-62)/S,WB=GY+(LH-GYS)/S,RM=.35;
+const GYS=606,RM=.35;let WW,S,WT,WB;
+function setScale(w){WW=w;S=LW/WW;WT=GY-(GYS-62)/S;WB=GY+(LH-GYS)/S}setScale(270);
+/* Big boards: a 400-unit world drawn at 1:1, with two or three shelter sites side by side */
+const BW=400,SW=200;
 const INKC='#3b3340',PAPER='#fbf2dc';
 const PIPC=['#6cc4ff','#ff9ec4'];
 function mulberry(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -77,6 +80,130 @@ function makeLevel(L){
  const sol=SOL[k-1];Lv.sol=sol||0;Lv.ink=sol?Math.round(sol*Lv.slack):9999;
  return Lv}
 
+
+/* ================= Big boards =================
+   Two shelter sites side by side (a third, a plank hung in the sky, from level 6). Each site is a
+   Small-style puzzle; the player gets one line per site from one shared pot of ink, then the swarm comes.
+   BIG[k-1] = [layout variant, cheapest verified ink] for k=1..40, baked by the headless bot. */
+const BIG=[[0,198],[0,198],[0,125],[0,195],[0,139],[0,280],[0,398],[0,349],[0,304],[0,380],[0,436],[0,333],[0,297],[0,279],[0,382],[0,297],[0,417],[0,358],[0,337],[0,468],[0,325],[0,520],[0,431],[0,349],[0,374],[0,300],[0,401],[0,436],[0,396],[0,313],[0,398],[0,297],[0,307],[0,350],[0,432],[0,399],[0,356],[0,258],[0,422],[0,320]];
+function supOf(ground){return x=>{for(let i=0;i<ground.length-1;i++){const a=ground[i],b=ground[i+1];if(x<=b[0])return a[1]+(b[1]-a[1])*clamp((x-a[0])/((b[0]-a[0])||1),0,1)}return ground[ground.length-1][1]}}
+/* one site in local coordinates u in [0,SW]; spikes carry the index of the plank they sit on (-1 = ground) */
+function bigSite(R,base,twin,o){
+ const rn=(a,b)=>a+R()*(b-a),dx=o.far2?rn(56,68):rn(42,54);
+ let ground=[],planks=[],cr=[],spikes=[],lo,hi,shift=true;
+ if(base==='flat'){
+  cr.push([0,GY-CR]);if(twin)cr.push([-dx,GY-CR]);const left=twin?-dx:0;lo=left-CR-38;hi=CR+38;
+  if(o.spk){const x2=left-CR-rn(18,24),w=rn(26,32);spikes.push([x2-w,x2,-1]);lo=x2-w-24;
+   if(o.spk2&&!twin){const x1=CR+rn(17,21),w2=rn(22,28);spikes.push([x1,x1+w2,-1]);hi=x1+w2+24}}
+ }else if(base==='pit'||base==='dip'){
+  const hw=twin?rn(48,53):base==='pit'?rn(25,29):rn(27,32),dp=base==='pit'?rn(40,48):rn(16,24);
+  ground=[[-hw-3,GY],[-hw,GY+dp],[hw,GY+dp],[hw+3,GY]];
+  if(twin){const dd=Math.min(dx,2*hw-2*CR-4);cr.push([-dd/2,GY+dp-CR],[dd/2,GY+dp-CR])}else cr.push([rn(-4,4),GY+dp-CR]);
+  lo=-hw-40;hi=hw+40;
+ }else if(base==='step'){
+  const h=rn(52,68),xs=CR+rn(8,13);ground=[[xs,GY],[xs+3,GY-h]];
+  cr.push([0,GY-CR]);if(twin)cr.push([-dx,GY-CR]);const left=twin?-dx:0;lo=left-CR-38;hi=xs+44;
+  if(o.spk){const x2=left-CR-rn(18,24),w=rn(26,32);spikes.push([x2-w,x2,-1]);lo=x2-w-24}
+  /* the step runs on to the far edge of the site */
+  const sh=Math.max(6,Math.min(SW-6-hi,(SW-(hi-lo))/2+rn(-12,12)))-lo;
+  ground=[[0,GY],[xs+sh,GY],[xs+3+sh,GY-h],[SW-3,GY-h],[SW,GY]];
+  for(const c of cr)c[0]+=sh;for(const p of spikes){p[0]+=sh;p[1]+=sh}shift=false;
+ }else if(base==='slope'){
+  const X0=10,RUN=SW-20,rise=rn(64,80),ya=GY-rise*.75,yb=GY+rise*.25;
+  ground=[[0,GY],[X0,ya],[X0+RUN,yb],[SW,GY]];
+  const len=Math.hypot(RUN,rise),nx=rise/len,ny=-RUN/len,at=x=>{const sy=ya+(x-X0)/RUN*rise;return[x+nx*CR,sy+ny*CR]};
+  const need=(o.spk?CR+25+34+22:CR+40);let cx=clamp(rn(80,120),X0+40+(twin?dx:0)+CR,X0+RUN-need);
+  cr.push(at(cx));if(twin)cr.push(at(cx-dx));
+  if(o.spk){const x1=cr[0][0]+CR+rn(19,25);spikes.push([x1,x1+rn(26,32),-1])}shift=false;
+ }else{/* ledge: a plank hung over a lower floor */
+  const py=o.sky?rn(445,460):rn(405,440),hw=twin?rn(66,74):rn(46,56),cx=SW/2+rn(-1,1)*(SW/2-hw-14);
+  ground=[[0,GY],[3,GY+30],[SW-3,GY+30],[SW,GY]];planks.push({x1:cx-hw,y1:py,x2:cx+hw,y2:py,r:7});
+  const a=twin?Math.min(dx,2*hw-2*CR-30)/2:0;
+  if(twin)cr.push([cx-a,py-7-CR],[cx+a,py-7-CR]);else cr.push([cx,py-7-CR]);
+  if(o.spk){const g0=CR+rn(18,22);if(hw-a-g0>12)spikes.push([cx-hw+3,cx-a-g0,0]);if((o.spk2||twin)&&hw-a-g0>12&&!(twin&&!o.spk2))spikes.push([cx+a+g0,cx+hw-3,0])}
+  shift=false}
+ if(shift){const room=SW-(hi-lo),sh=Math.max(4,room/2+rn(-1,1)*Math.min(14,room/2-4))-lo;
+  ground=[[0,GY]].concat(ground.map(p=>[p[0]+sh,p[1]]),[[SW,GY]]);for(const c of cr)c[0]+=sh;for(const p of spikes){p[0]+=sh;p[1]+=sh}}
+ return{ground,planks,cr,spikes}}
+function makeBig(L,variant){
+ const k=layoutKey(L),bk=BIG[k-1]||[0,0],v=variant==null?bk[0]:variant,R=mulberry(k*104729+71+v*7919),rn=(a,b)=>a+R()*(b-a),d=Math.min(k,20);
+ /* the same feature schedule as Small: what level k throws at you, Big throws at every site */
+ const two=k<=20?[5,8,10,12,14,15,16,17,18,19,20].includes(k):R()<.8;
+ const spkL=k<=20?[9,13,14,16,17,18,20].includes(k):R()<.6,spk2L=k<=20?[13,16].includes(k):R()<.6,rck=k<=20?[13,16,17,18,19,20].includes(k):R()<.6;
+ const known=[];for(let i=1;i<=Math.min(k,20);i++)if(!known.includes(PLAN[i]))known.push(PLAN[i]);
+ const tA=k<=20?PLAN[k]:POOL[Math.floor(R()*POOL.length)],sky=k>=6,K=sky?3:2;
+ const tB=known.length>1&&R()<.75?known[Math.floor(R()*known.length)]:tA;
+ const ox=[0,SW],ground=[[-20,GY]],planks=[],cr=[],spikes=[],sites=[];
+ const far2=k>=10;
+ [tA,tB].forEach((tpl,si)=>{
+  const twin=tpl.startsWith('twin'),base=twin?tpl.slice(4):tpl;
+  const spk=spkL&&base!=='pit'&&base!=='dip'&&(si===0||R()<.7),spk2=spk2L&&si===0;
+  const st=bigSite(R,base,twin,{spk,spk2,far2:far2&&base!=='pit'&&base!=='dip',sky}),flip=k>1&&R()<.5,mu=u=>(flip?SW-u:u)+ox[si];
+  const g=(flip?st.ground.slice().reverse():st.ground).map(p=>[mu(p[0]),p[1]]);
+  for(const p of g){const l=ground[ground.length-1];if(Math.abs(l[0]-p[0])>.01||Math.abs(l[1]-p[1])>.01)ground.push(p)}
+  const pi=planks.length;for(const p of st.planks)planks.push({x1:mu(flip?p.x2:p.x1),y1:p.y1,x2:mu(flip?p.x1:p.x2),y2:p.y2,r:p.r});
+  const c0=cr.length;for(const c of st.cr)cr.push([mu(c[0]),c[1]]);
+  for(const p of st.spikes){const a=mu(p[0]),b=mu(p[1]);spikes.push([Math.min(a,b),Math.max(a,b),p[2]<0?-1:pi+p[2]])}
+  sites.push({crs:cr.slice(c0).map((c,j)=>c0+j),lo:ox[si],hi:ox[si]+SW,plank:st.planks.length?pi:-1})});
+ ground.push([BW+20,GY]);
+ if(sky){/* the third site: a plank hung high in the middle */
+  const twin=k>=12&&R()<.4,hw=twin?rn(66,72):rn(44,52),cx=BW/2+rn(-12,12),py=GY-rn(228,242),pi=planks.length;
+  planks.push({x1:cx-hw,y1:py,x2:cx+hw,y2:py,r:7});const c0=cr.length,a=twin?rn(22,28):0;
+  if(twin)cr.push([cx-a,py-7-CR],[cx+a,py-7-CR]);else cr.push([cx+rn(-6,6),py-7-CR]);
+  if(spkL&&R()<.6){const g0=CR+rn(18,22),sd=R()<.5?-1:1;if(hw-a-g0>12)spikes.push(sd<0?[cx-hw+3,cx-a-g0,pi]:[cx+a+g0,cx+hw-3,pi])}
+  sites.push({crs:[c0].concat(twin?[c0+1]:[]),lo:cx-hw-20,hi:cx+hw+20,plank:pi,sky:1})}
+ const gyf=supOf(ground);
+ const pl=i=>{const p=planks[i];return x=>x>=p.x1&&x<=p.x2?p.y1-7:gyf(x)};
+ const sup=x=>{let y=gyf(x);for(const p of planks)if(x>=p.x1&&x<=p.x2&&p.y1-7<y)y=p.y1-7;return y};
+ for(const S0 of sites)S0.sup=S0.sky?pl(S0.plank):S0.plank>=0?pl(S0.plank):gyf;
+ const Lv={L,k,tpl:tA+'+'+tB+(sky?'+sky':''),base:'big',twin:false,big:true,ground,planks,cr,sites,K,
+  spikes:spikes.map(p=>[p[0],p[1],p[2]<0?gyf:pl(p[2])]),
+  n:Math.round((8+d)*(K===2?1.5:2)),speed:78+d*2.4,time:8+Math.min(2,d/10)+(K-1)*1.5,strokes:K,
+  slack:(k<=4?1.12+.9*Math.exp(-(k-1)/4.5):1.07+.95*Math.exp(-(k-1)/4.2))+(spk2L?.1:0)};
+ /* rocks: one per site at first, aimed near a random friend, never under somebody else's plank */
+ const rocks=[];
+ if(rck){const n=(k<17?2:3)+K-1;for(let i=0;i<n;i++){const si=i%K,S0=sites[si],c=cr[S0.crs[Math.floor(R()*S0.crs.length)]];let x=0;
+   for(let t=0;t<12;t++){x=clamp(c[0]+rn(-36,36),16,BW-16);if(S0.sky||planks.every((p,j)=>j===S0.plank||x<p.x1-RR-8||x>p.x2+RR+8))break}
+   rocks.push({t:1.2+i*(Lv.time-2.4)/n+rn(0,.8),x,site:si})}}
+ Lv.rocks=rocks;
+ /* nests */
+ const nests=[],skyP=sky?planks[planks.length-1]:null;
+ const far=(x,y)=>rocks.every(r=>Math.abs(r.x-x)>29)&&cr.every(c=>Math.hypot(c[0]-x,c[1]-y)>145)&&nests.every(n=>Math.hypot(n[0]-x,n[1]-y)>90)&&y<gyf(x)-60&&
+  (!skyP||!(x>skyP.x1-34&&x<skyP.x2+34&&y>skyP.y1-80));
+ const slots=[()=>[rn(30,64),rn(170,250)],()=>[rn(BW-64,BW-30),rn(170,250)],()=>[rn(150,250),rn(110,160)],()=>[rn(28,46),rn(270,330)],()=>[rn(BW-46,BW-28),rn(270,330)],()=>[rn(90,140),rn(120,190)],()=>[rn(BW-140,BW-90),rn(120,190)]];
+ const want=two?K+1:K;
+ for(let tries=0;nests.length<want&&tries<80;tries++){const s0=k===1&&nests.length<2?slots[nests.length]():slots[Math.floor(R()*slots.length)]();if(far(s0[0],s0[1]))nests.push([s0[0],s0[1],0])}
+ if(!nests.length)nests.push([BW-40,200,0]);
+ Lv.nests=nests;Lv.gy=gyf;Lv.sup=sup;
+ Lv.sol=bk[1]||0;Lv.ink=bk[1]?Math.round(bk[1]*Lv.slack):9999;
+ return Lv}
+/* candidate strokes over one site's friends (same two families as cands) */
+function candsSite(Lv,S0){
+ const xs=S0.crs.map(i=>Lv.cr[i][0]),x0=Math.min(...xs),x1=Math.max(...xs),out=[],sup=S0.sup,WS=[21,24,27,30,34,38,43,48,54,60,68,76,92],RS=[0,5,10,16,22,28,34,40,48,58,68];
+ const ok=(xl,xr)=>xl>=Math.max(10,S0.lo-30)&&xr<=Math.min(WW-10,S0.hi+30);
+ for(const wl of WS)for(const wr of WS)for(const rise of RS)for(const ins of[0,.5,1]){
+  const xl=x0-wl,xr=x1+wr;if(!ok(xl,xr))continue;
+  const yl=sup(xl)-PR-1.6,yr=sup(xr)-PR-1.6,top=Math.min(yl,yr)-rise,p=[[xl,yl]];
+  const il=ins*Math.min(yl-top,wl),ir=ins*Math.min(yr-top,wr);
+  if(yl-top>1)p.push([xl+il,top]);else if(ins)continue;
+  if(yr-top>1){if(xr-ir>xl+il+1)p.push([xr-ir,top]);p.push([xr,yr])}else p.push([xr,top]);
+  let len=0;for(let i=1;i<p.length;i++)len+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);out.push({pts:p,len})}
+ for(const wl of WS)for(const wr of WS)for(const h of[32,36,40,45,52,60])for(const ins of[0,.4,.8]){
+  const xl=x0-wl,xr=x1+wr;if(!ok(xl,xr))continue;
+  const yl=sup(xl)-PR-1.6,yr=sup(xr)-PR-1.6;if(Math.abs(yl-yr)<4)continue;
+  const p=[[xl,yl],[xl+ins*Math.min(h,wl),yl-h],[xr-ins*Math.min(h,wr),yr-h],[xr,yr]];
+  let len=0;for(let i=1;i<p.length;i++)len+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);out.push({pts:p,len})}
+ out.sort((a,b)=>a.len-b.len);return out}
+/* a whole Big attempt: strokes are drawn in order, each after the last one settles */
+function simMulti(Lv,strokes,seed,ink){
+ const W=newWorld(Lv,seed);W.ink=ink||99999;let used=0;
+ for(const pts of strokes){if(W.phase!=='ready')return null;const st=trace(W,pts);
+  let want=0;for(let i=1;i<pts.length;i++)want+=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);
+  if(st.pts.length<2||st.len<want-2||st.hit)return null;used+=st.len;release(W,st);
+  for(let i=0;i<120*8&&W.phase==='drop';i++)step(W)}
+ for(let i=0;i<120*30&&W.phase!=='won'&&W.phase!=='lost';i++)step(W);
+ return{win:W.phase==='won',why:W.why,victim:W.victim,used,W}}
+
 /* ================= physics ================= */
 let hnx=0,hny=0,hd=0;
 function mkSeg(x1,y1,x2,y2,r,solid){const dx=x2-x1,dy=y2-y1,l=Math.hypot(dx,dy)||1;return{x1,y1,x2,y2,dx,dy,il:1/(l*l),nx:dy/l,ny:-dx/l,r,solid,lo:Math.min(x1,x2)-24,hi:Math.max(x1,x2)+24}}
@@ -91,13 +218,14 @@ function newWorld(Lv,seed){
  for(const p of Lv.planks)segs.push(mkSeg(p.x1,p.y1,p.x2,p.y2,p.r,false));
  return{Lv,segs,rng:mulberry(seed||1),phase:'ready',pt:0,time:0,tick:0,left:Lv.time,at:0,ink:Lv.ink,
   cr:Lv.cr.map((c,i)=>({x:c[0],y:c[1],x0:c[0],y0:c[1],vx:0,vy:0,fl:0,i,gr:true})),
-  B:null,bugs:[],rocks:[],shards:[],stinger:null,snap:null,sched:Lv.rocks.map(r=>({t:r.t,x:r.x,done:0})),ev:[],why:'',victim:-1}}
-function onSpikes(Lv,x,y,r){for(const s of Lv.spikes)if(x>s[0]-r+1.5&&x<s[1]+r-1.5&&y+r>Lv.sup(x)-13&&y-r<Lv.sup(x)+6)return true;return false}
+  B:null,Bs:[],strokes:Lv.strokes||1,bugs:[],rocks:[],shards:[],stinger:null,snap:null,sched:Lv.rocks.map(r=>({t:r.t,x:r.x,done:0})),ev:[],why:'',victim:-1}}
+function onSpikes(Lv,x,y,r){for(const s of Lv.spikes){const sp=s[2]||Lv.sup;if(x>s[0]-r+1.5&&x<s[1]+r-1.5&&y+r>sp(x)-13&&y-r<sp(x)+6)return true}return false}
 function freeAt(W,x,y){
  if(x<6||x>WW-6||y<WT+7||y>WB-34)return false;
  if(y>W.Lv.gy(x)-2||onSpikes(W.Lv,x,y,PR+1))return false;/* never inside the dirt, however deep */
  for(const s of W.segs)if(segHit(s,x,y,PR+.8))return false;
  for(const c of W.cr){const dx=x-c.x,dy=y-c.y;if(dx*dx+dy*dy<(CR+PR+1.5)*(CR+PR+1.5))return false}
+ for(const B of W.Bs)if(x>B.bx0-12&&x<B.bx1+12&&y>B.by0-12&&y<B.by1+12)for(let i=0;i<B.n;i++){const dx=x-B.wx[i],dy=y-B.wy[i];if(dx*dx+dy*dy<(2*PR+.8)*(2*PR+.8))return false}
  return true}
 /* the pencil follows the pointer in small steps and slides along anything solid instead of sticking to it */
 function extendStroke(W,st,x,y){
@@ -111,7 +239,7 @@ function extendStroke(W,st,x,y){
   if(!freeAt(W,nx,ny)){st.hit=true;slid=true;
    if(Math.abs(ux)>.35&&freeAt(W,gx+ux,gy)){nx=gx+ux;ny=gy}else if(Math.abs(uy)>.35&&freeAt(W,gx,gy+uy)){nx=gx;ny=gy+uy}else break}
   const m=Math.hypot(nx-gx,ny-gy);
-  if(st.len+adv+m>W.ink){st.full=true;break}
+  if(st.len+adv+m>W.ink-(W.used||0)){st.full=true;break}
   gx=nx;gy=ny;adv+=m;
   if(slid&&adv>=1.4){st.pts.push([gx,gy]);st.len+=adv;adv=0}}
  if(adv>=1.4||(st.full&&adv>0)){st.pts.push([gx,gy]);st.len+=adv}}
@@ -125,7 +253,7 @@ function release(W,st){
  for(let i=0;i<n;i++){lx[i]=p[i][0]-cx;ly[i]=p[i][1]-cy;I+=lx[i]*lx[i]+ly[i]*ly[i]}
  const j1=[],j2=[];for(let i=0;i<n;i++){j1.push(Math.sin(i*1.7)*1.3+Math.sin(i*.61)*.8);j2.push(Math.cos(i*2.3)*1.5)}
  W.B={x:cx,y:cy,a:0,x0:cx,y0:cy,a0:0,vx:0,vy:0,w:0,lx,ly,n,I:I/n+PR*PR*.5,m:Math.max(.4,st.len/100),wx:new Float64Array(n),wy:new Float64Array(n),still:0,asleep:false,j1,j2,land:0};
- cache(W.B);W.used=st.len;W.phase='drop';W.pt=0;W.ev.push('release')}
+ cache(W.B);W.Bs.push(W.B);W.used=(W.used||0)+st.len;W.strokes--;W.phase='drop';W.pt=0;W.ev.push('release')}
 function cache(B){const c=Math.cos(B.a),s=Math.sin(B.a);let a=1e9,b=-1e9,cc=1e9,d=-1e9;for(let i=0;i<B.n;i++){const x=B.x+c*B.lx[i]-s*B.ly[i],y=B.y+s*B.lx[i]+c*B.ly[i];B.wx[i]=x;B.wy[i]=y;if(x<a)a=x;if(x>b)b=x;if(y<cc)cc=y;if(y>d)d=y}B.bx0=a;B.bx1=b;B.by0=cc;B.by1=d}
 /* one rigid positional correction at a shape point (XPBD style), with Coulomb friction */
 function push(B,i,nx,ny,d,mu,wo,o){
@@ -140,14 +268,17 @@ function push(B,i,nx,ny,d,mu,wo,o){
  const mc=mu*lam*w1,cc=dt>mc?mc:dt<-mc?-mc:dt,rt=rx*ty-ry*tx,wt=im+rt*rt*iI,lt=-cc/(wt+wo);
  B.x+=tx*lt*im;B.y+=ty*lt*im;B.a+=rt*lt*iI;
  if(o){o.x-=tx*lt*wo;o.y-=ty*lt*wo}}
-function shapeSolve(W){
- const B=W.B,segs=W.segs;
+function shapeSolve(W,B){
+ const segs=W.segs,multi=W.Bs.length>1;
  for(let i=0;i<B.n;i++){
   let c=Math.cos(B.a),s=Math.sin(B.a),px=B.x+c*B.lx[i]-s*B.ly[i],py=B.y+s*B.lx[i]+c*B.ly[i];
   for(const sg of segs){if(segHit(sg,px,py,PR)){if(hd>B.land)B.land=hd;push(B,i,hnx,hny,hd,sg.solid?.3:.4,0,null);c=Math.cos(B.a);s=Math.sin(B.a);px=B.x+c*B.lx[i]-s*B.ly[i];py=B.y+s*B.lx[i]+c*B.ly[i]}}
   if(px<PR)push(B,i,1,0,PR-px,.2,0,null);else if(px>WW-PR)push(B,i,-1,0,px-(WW-PR),.2,0,null);
   for(const o of W.cr){const dx=px-o.x,dy=py-o.y,d2=dx*dx+dy*dy,Rr=PR+CR;if(d2<Rr*Rr){const dd=Math.sqrt(d2)||1e-6;push(B,i,dx/dd,dy/dd,Rr-dd,.5,.5,o);c=Math.cos(B.a);s=Math.sin(B.a);px=B.x+c*B.lx[i]-s*B.ly[i];py=B.y+s*B.lx[i]+c*B.ly[i]}}
   for(const o of W.rocks){const dx=px-o.x,dy=py-o.y,d2=dx*dx+dy*dy,Rr=PR+RR;if(d2<Rr*Rr){const dd=Math.sqrt(d2)||1e-6;o.hit=1;push(B,i,dx/dd,dy/dd,Rr-dd,.15,1/RM,o);c=Math.cos(B.a);s=Math.sin(B.a);px=B.x+c*B.lx[i]-s*B.ly[i];py=B.y+s*B.lx[i]+c*B.ly[i]}}
+  /* other lines (Big boards) are solid to this one */
+  if(multi)for(const O of W.Bs){if(O===B||px<O.bx0-12||px>O.bx1+12||py<O.by0-12||py>O.by1+12)continue;
+   for(let j=0;j<O.n;j++){const dx=px-O.wx[j],dy=py-O.wy[j],d2=dx*dx+dy*dy,Rr=2*PR;if(d2<Rr*Rr){const dd=Math.sqrt(d2)||1e-6;if(Rr-dd>B.land)B.land=Rr-dd;push(B,i,dx/dd,dy/dd,Rr-dd,.4,0,null);c=Math.cos(B.a);s=Math.sin(B.a);px=B.x+c*B.lx[i]-s*B.ly[i];py=B.y+s*B.lx[i]+c*B.ly[i]}}}
  }}
 function circSolve(W,o,r,mu){
  for(const sg of W.segs){if(segHit(sg,o.x,o.y,r)){o.x+=hnx*hd;o.y+=hny*hd;if(hny<-.3)o.gr=true;
@@ -155,41 +286,45 @@ function circSolve(W,o,r,mu){
  if(o.x<r)o.x=r;else if(o.x>WW-r)o.x=WW-r}
 function lose(W,why,i){if(W.phase==='won'||W.phase==='lost')return;W.phase='lost';W.pt=0;W.why=why;W.victim=i;W.ev.push('lost')}
 function step(W){
- W.time+=H;if(W.phase==='ready')return;W.pt+=H;
- const B=W.B,Lv=W.Lv;
+ W.time+=H;if(W.phase==='ready'&&!W.Bs.length)return;W.pt+=H;
+ const Bs=W.Bs,Lv=W.Lv;
  if(W.phase==='attack'){W.left-=H;W.at+=H;
   for(const r of W.sched)if(!r.done&&W.at>=r.t){r.done=1;W.rocks.push({x:r.x,y:WT-14,x0:r.x,y0:WT-14,vx:0,vy:80,gr:false,rot:0,hit:0});W.ev.push('rock')}
   if(W.left<=0){W.left=0;W.phase='won';W.pt=0;W.ev.push('won')}}
  /* wake */
- if(B&&B.asleep){for(const c of W.cr)if(c.vx*c.vx+c.vy*c.vy>144)B.asleep=false;
+ for(const B of Bs)if(B.asleep){for(const c of W.cr)if(c.vx*c.vx+c.vy*c.vy>144)B.asleep=false;
   for(const r of W.rocks)if(r.vx*r.vx+r.vy*r.vy>400&&r.x>B.bx0-30&&r.x<B.bx1+30&&r.y>B.by0-40&&r.y<B.by1+30)B.asleep=false;if(!B.asleep)B.still=0}
- const live=B&&!B.asleep;
- if(live){B.vy+=G*H;const sp=Math.hypot(B.vx,B.vy);if(sp>900){B.vx*=900/sp;B.vy*=900/sp}B.w=clamp(B.w,-12,12);
-  B.x0=B.x;B.y0=B.y;B.a0=B.a;B.x+=B.vx*H;B.y+=B.vy*H;B.a+=B.w*H;B.land=0}
+ for(const B of Bs){B.live=!B.asleep;
+  if(B.live){B.vy+=G*H;const sp=Math.hypot(B.vx,B.vy);if(sp>900){B.vx*=900/sp;B.vy*=900/sp}B.w=clamp(B.w,-12,12);
+   B.x0=B.x;B.y0=B.y;B.a0=B.a;B.x+=B.vx*H;B.y+=B.vy*H;B.a+=B.w*H;B.land=0}}
  for(const c of W.cr){c.vy+=G*H;c.x0=c.x;c.y0=c.y;c.x+=c.vx*H;c.y+=c.vy*H;c.gr=false;if(c.fl>0)c.fl-=H}
  for(const r of W.rocks){r.vy+=G*H;r.x0=r.x;r.y0=r.y;r.x+=r.vx*H;r.y+=r.vy*H;r.gr=false}
  for(let it=0;it<6;it++){
-  if(live)shapeSolve(W);
+  for(const B of Bs)if(B.live)shapeSolve(W,B);
   for(const c of W.cr)circSolve(W,c,CR,1.2);
   for(const r of W.rocks){const qx=r.x,qy=r.y;circSolve(W,r,RR,.3);if(r.x!==qx||r.y!==qy)r.hit=1;
-   if(B&&B.asleep&&r.x>B.bx0-20&&r.x<B.bx1+20&&r.y>B.by0-20&&r.y<B.by1+20)for(let i=0;i<B.n;i++){const dx=r.x-B.wx[i],dy=r.y-B.wy[i],d2=dx*dx+dy*dy,Rr=PR+RR;if(d2<Rr*Rr){const dd=Math.sqrt(d2)||1e-6;r.x+=dx/dd*(Rr-dd);r.y+=dy/dd*(Rr-dd);r.hit=1}}
+   for(const B of Bs)if(B.asleep&&r.x>B.bx0-20&&r.x<B.bx1+20&&r.y>B.by0-20&&r.y<B.by1+20)for(let i=0;i<B.n;i++){const dx=r.x-B.wx[i],dy=r.y-B.wy[i],d2=dx*dx+dy*dy,Rr=PR+RR;if(d2<Rr*Rr){const dd=Math.sqrt(d2)||1e-6;r.x+=dx/dd*(Rr-dd);r.y+=dy/dd*(Rr-dd);r.hit=1}}
    for(const c of W.cr){const dx=c.x-r.x,dy=c.y-r.y,d2=dx*dx+dy*dy,Rr=CR+RR;if(d2<Rr*Rr){r.hit=1;if(it===0)lose(W,'rock',c.i)}}}
  }
  for(let i=W.rocks.length-1;i>=0;i--){const r=W.rocks[i];if(r.hit||r.y>WB+30){W.shards.push([r.x,r.y]);W.rocks.splice(i,1);W.ev.push('crack')}}
- if(live){B.vx=(B.x-B.x0)/H*.999;B.vy=(B.y-B.y0)/H*.999;B.w=(B.a-B.a0)/H*.995;cache(B);
+ for(const B of Bs)if(B.live){B.vx=(B.x-B.x0)/H*.999;B.vy=(B.y-B.y0)/H*.999;B.w=(B.a-B.a0)/H*.995;cache(B);
   if(B.land>1.2&&!B.thud){B.thud=1;W.ev.push('thud')}
   if(B.vx*B.vx+B.vy*B.vy<30&&Math.abs(B.w)<.06){B.still+=H;if(B.still>.45){B.asleep=true;B.vx=B.vy=B.w=0}}else B.still=0}
  for(const c of W.cr){c.vx=(c.x-c.x0)/H;c.vy=(c.y-c.y0)/H;if(c.gr)c.vx*=.9;
-  if(W.phase!=='lost')for(const s of Lv.spikes)if(c.x+CR*.6>s[0]&&c.x-CR*.6<s[1]&&Math.abs(c.y+CR-Lv.sup(c.x))<10)lose(W,'spike',c.i)}
+  if(W.phase!=='lost')for(const s of Lv.spikes)if(c.x+CR*.6>s[0]&&c.x-CR*.6<s[1]&&Math.abs(c.y+CR-(s[2]||Lv.sup)(c.x))<10)lose(W,'spike',c.i)}
  for(const r of W.rocks){r.vx=(r.x-r.x0)/H;r.vy=(r.y-r.y0)/H;r.rot+=3*H}
- if(live&&B.by0>WB+80){B.asleep=true;B.vx=B.vy=B.w=0}
- if(live&&Lv.spikes.length&&W.phase!=='lost'&&W.phase!=='won')for(let i=0;i<B.n;i++)if(onSpikes(Lv,B.wx[i],B.wy[i],PR)){W.snap=[B.wx[i],B.wy[i]];lose(W,'snap',-1);break}
+ for(const B of Bs)if(B.live&&B.by0>WB+80){B.asleep=true;B.vx=B.vy=B.w=0}
+ for(const B of Bs)if(B.live&&Lv.spikes.length&&W.phase!=='lost'&&W.phase!=='won')for(let i=0;i<B.n;i++)if(onSpikes(Lv,B.wx[i],B.wy[i],PR)){W.snap=[B.wx[i],B.wy[i]];W.snapB=B;lose(W,'snap',-1);break}
  if((W.tick++&1)===0)bugs(W,2*H);
- if(W.phase==='drop'&&W.pt>.5&&(B.asleep||W.pt>3.6)){W.phase='attack';W.pt=0;W.ev.push('attack');
+ const B=W.B;
+ if(W.phase==='drop'&&W.pt>.5&&(B.asleep||W.pt>3.6)){
+  /* Big boards: more lines to draw before the swarm comes */
+  if(W.strokes>0&&W.ink-W.used>=26){W.phase='ready';W.pt=0;W.ev.push('next');return}
+  W.phase='attack';W.pt=0;W.ev.push('attack');
   const R=W.rng,ns=Lv.nests;for(let i=0;i<Lv.n;i++){const n=ns[i%ns.length];W.bugs.push({x:n[0],y:n[1]+6,vx:0,vy:0,nest:i%ns.length,delay:.15+i*.07+R()*.1,on:false,ph:R()*TAU,wf:7+R()*6,sp:.85+R()*.3,det:0,sgn:R()<.5?1:-1,tx:0,ty:0,tg:0,re:0,hit:0,dir:1})}}}
-function clearAt(W,x,y){for(const s of W.segs)if(segHit(s,x,y,IR-.6))return false;const B=W.B;if(B&&x>B.bx0-9&&x<B.bx1+9&&y>B.by0-9&&y<B.by1+9){const Rr=(PR+IR-.6)*(PR+IR-.6);for(let i=0;i<B.n;i++){const dx=x-B.wx[i],dy=y-B.wy[i];if(dx*dx+dy*dy<Rr)return false}}return true}
+function clearAt(W,x,y){for(const s of W.segs)if(segHit(s,x,y,IR-.6))return false;for(const B of W.Bs)if(x>B.bx0-9&&x<B.bx1+9&&y>B.by0-9&&y<B.by1+9){const Rr=(PR+IR-.6)*(PR+IR-.6);for(let i=0;i<B.n;i++){const dx=x-B.wx[i],dy=y-B.wy[i];if(dx*dx+dy*dy<Rr)return false}}return true}
 function bugs(W,dt){
- const B=W.B,R=W.rng,Lv=W.Lv,won=W.phase==='won';
+ const R=W.rng,Lv=W.Lv,won=W.phase==='won';
  for(const b of W.bugs){
   if(!b.on){b.delay-=dt;if(b.delay>0)continue;b.on=true;const a=R()*TAU;b.vx=Math.cos(a)*70;b.vy=Math.sin(a)*70}
   if(b.gone||b===W.stinger)continue;
@@ -208,7 +343,7 @@ function bugs(W,dt){
   for(const sg of W.segs)if(segHit(sg,b.x,b.y,IR)){b.x+=hnx*hd;b.y+=hny*hd;nx+=hnx;ny+=hny;hit=true}
   if(b.x<IR){b.x=IR;nx+=1;hit=true}else if(b.x>WW-IR){b.x=WW-IR;nx-=1;hit=true}
   if(b.y<WT+4){b.y=WT+4;ny+=1;hit=true}
-  if(B&&b.x>B.bx0-10&&b.x<B.bx1+10&&b.y>B.by0-10&&b.y<B.by1+10){const Rr=PR+IR,wxs=B.wx,wys=B.wy;
+  for(const B of W.Bs)if(b.x>B.bx0-10&&b.x<B.bx1+10&&b.y>B.by0-10&&b.y<B.by1+10){const Rr=PR+IR,wxs=B.wx,wys=B.wy;
    for(let i=0;i<B.n;i++){const dx=b.x-wxs[i],dy=b.y-wys[i],d2=dx*dx+dy*dy;if(d2<Rr*Rr){const dd=Math.sqrt(d2)||1e-6,p=Rr-dd;b.x+=dx/dd*p;b.y+=dy/dd*p;nx+=dx/dd;ny+=dy/dd;hit=true;b.hit=.12}}}
   /* squeezed or shoved too far in one frame: stay put rather than pop through a wall */
   if(hit&&!clearAt(W,b.x,b.y)||Math.hypot(b.x-ox,b.y-oy)>6.5){if(clearAt(W,ox,oy)){b.x=ox;b.y=oy}b.vx*=.3;b.vy*=.3}
@@ -384,13 +519,16 @@ function drawTerrain(g,Lv){
 /* ================= the game ================= */
 const Game={
  arc:null,level:1,t:0,W:null,Lv:null,st:null,fx:new FX(),fxs:new FX(),acc:0,bg:null,bgKey:'',endT:0,ptr:null,scr:0,shake:0,lastSec:0,bumpT:0,
- bestLine(){const m=store.get('drawStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(20,1+Math.floor((arc.level-1)*1.5)):store.get('drawLevel',1);this.setup()},
+ big:false,
+ bestLine(){const m=store.get(AP.big&&AP.big()?'drawStarsBig':'drawStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
+ lk(){return AP.lvKey?AP.lvKey('draw'):'drawLevel'},
+ begin(arc){this.arc=arc||null;this.big=!this.arc&&!!(AP.big&&AP.big());this.level=arc?Math.min(20,1+Math.floor((arc.level-1)*1.5)):store.get(this.big?this.lk():'drawLevel',1);this.setup()},
  setup(){
-  const Lv=this.Lv=makeLevel(this.level);if(this.arc)Lv.time=Math.min(Lv.time,7);
+  setScale(this.big?BW:270);const Lv=this.Lv=this.big?makeBig(this.level):makeLevel(this.level);if(this.arc)Lv.time=Math.min(Lv.time,7);
   this.W=newWorld(Lv,(Math.random()*1e9)|0);this.st=null;this.fx=new FX();this.fxs=new FX();this.acc=0;this.endT=0;this.ptr=null;this.scr=0;this.shake=0;this.lastSec=99;this.done=false;
   hud('Scribble Shield','Level '+this.level,'');
-  setSub((this.arc?'':'Level '+this.level+' · ')+(Lv.rocks.length?'Rocks drop on the dotted lines':Lv.spikes.length?'Spikes snap your line: keep clear':Lv.cr.length>1?'One line, two friends to shield':'Draw one line to shield Pip'))},
+  if(this.big)setSub('Big · Level '+this.level+' · '+(Lv.rocks.length?'Rocks drop on the dotted lines':Lv.spikes.length?'Spikes snap lines: keep clear':'One line for each Pip, '+Lv.K+' lines in all'));
+  else setSub((this.arc?'':'Level '+this.level+' · ')+(Lv.rocks.length?'Rocks drop on the dotted lines':Lv.spikes.length?'Spikes snap your line: keep clear':Lv.cr.length>1?'One line, two friends to shield':'Draw one line to shield Pip'))},
  down(p){
   p=toW(p);audio();if(AC&&AC.state==='suspended')try{AC.resume()}catch(e){}
   const W=this.W;if(!W||W.phase!=='ready'||this.done)return;
@@ -403,7 +541,7 @@ const Game={
  up(){
   const W=this.W,st=this.st;if(!st||!W||W.phase!=='ready')return;this.st=null;this.ptr=null;
   if(st.pts.length<2||st.len<26){if(st.pts.length)toast('Too short: drag a longer line');return}
-  release(W,st);sfx.whoosh();setSub('Here it comes…')},
+  release(W,st);sfx.whoosh();setSub(W.strokes>0&&W.ink-W.used>=26?'Landing… then draw the next one':'Here it comes…')},
  update(dt){
   this.t+=dt;this.fx.update(dt);this.fxs.update(dt);const W=this.W;if(!W)return;
   if(this.shake>0)this.shake-=dt;this.scr=Math.max(0,this.scr-dt*5);if(this.bumpT>0)this.bumpT-=dt;
@@ -411,6 +549,7 @@ const Game={
   for(const e of W.ev){
    if(e==='thud'){blip(120,.12,'sine',.12,60);const B=W.B;this.fx.puff(B.x,B.by1,'rgba(150,120,80,.5)',6,40,4)}
    else if(e==='attack'){sfx.go();setSub('Hold the line!')}
+   else if(e==='next'){blip(520,.08,'triangle',.05,700);setSub('Line '+(W.Bs.length+1)+' of '+W.Lv.strokes+': shield the next Pip')}
    else if(e==='rock')blip(700,.25,'triangle',.05,240);
    else if(e==='crack'){blip(150,.1,'square',.07,70);for(const q of W.shards){this.fx.burst(q[0],q[1],['#9aa0ad','#c9ccd6','#6f7480'],9,120);this.fx.puff(q[0],q[1],'rgba(150,150,160,.6)',4,30,4)}W.shards.length=0;this.shake=Math.max(this.shake,.12)}
    else if(e==='won'){sfx.win();this.fxs.confetti();this.endT=1.5;setSub('Safe!');for(const c of W.cr)this.fx.burst(c.x,c.y-10,COL,10,150)}
@@ -427,8 +566,8 @@ const Game={
   const W=this.W,win=W.phase==='won',left=clamp(1-W.used/W.ink,0,1);
   if(this.arc){AP.arcade.end(win,win?Math.min(200,70+Math.round(left*300)):0);return}
   const menu={t:'Menu',f:()=>location.hash=''};
-  if(win){const stars=left>=.2?3:left>=.07?2:1,m=store.get('drawStars',{});m[this.level]=Math.max(m[this.level]||0,stars);store.set('drawStars',m);
-   const lv=this.level;this.level++;store.set('drawLevel',this.level);
+  if(win){const stars=left>=.2?3:left>=.07?2:1,sk=this.big?'drawStarsBig':'drawStars',m=store.get(sk,{});m[this.level]=Math.max(m[this.level]||0,stars);store.set(sk,m);
+   const lv=this.level;this.level++;store.set(this.big?this.lk():'drawLevel',this.level);
    modal({title:'Safe and sound!',stars,text:`Level ${lv} held with ${Math.round(left*100)}% of the pencil left. ${stars===3?'Barely a scribble.':stars===2?'Tidy work.':'Used nearly every bit of lead.'}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},menu]})}
   else{const T={sting:['Stung!','The swarm found a way in. Look for the gap they used and close it.'],spike:['Onto the spikes!','Your line shoved Pip into the spikes. Let it land without pushing.'],snap:['Snap!','Your line came down on the spikes and broke. Land it clear of them, or bridge right over the top.'],rock:['Bonk!','A rock landed on a head. Rocks fall straight down the dotted lines, so put a solid roof under each red one.']}[W.why]||['Oh no!',''];
    modal({title:T[0],text:T[1],btns:[{t:'Try again',p:1,f:()=>this.setup()},menu]})}},
@@ -441,7 +580,7 @@ const Game={
   for(const r of W.sched){if(r.done)continue;
    let y=Lv.sup(r.x),kind=0;
    for(const c of W.cr){const dx=Math.abs(r.x-c.x);if(dx<CR+RR-1){const yy=c.y-Math.sqrt((CR+RR)*(CR+RR)-dx*dx)+RR;if(yy<y){y=yy;kind=1}}}
-   if(B)for(let i=0;i<B.n;i++)if(Math.abs(B.wx[i]-r.x)<PR+RR-1&&B.wy[i]-PR<y){y=B.wy[i]-PR;kind=2}
+   for(const B of W.Bs)for(let i=0;i<B.n;i++)if(Math.abs(B.wx[i]-r.x)<PR+RR-1&&B.wy[i]-PR<y){y=B.wy[i]-PR;kind=2}
    const soon=ph==='attack'&&r.t-W.at<1.1,col=kind===1?'235,50,70':kind===2?'40,150,85':'110,105,120',top=WT+31;
    g.lineCap='round';g.setLineDash([3,6]);g.strokeStyle=`rgba(${col},${soon?.55+.4*Math.sin(t*22):kind===1?.7:.5})`;g.lineWidth=kind===1?2.6:2;g.beginPath();g.moveTo(r.x,top);g.lineTo(r.x,Math.max(top,y-4));g.stroke();g.setLineDash([]);
    g.strokeStyle=`rgba(${col},.95)`;g.lineWidth=3;g.beginPath();
@@ -453,7 +592,7 @@ const Game={
    if(ph==='ready'||ph==='drop'){for(let i=0;i<2;i++){const a=t*(2.4+i)+i*3+n[0];drawBug(g,clamp(n[0]+Math.cos(a)*(24+i*5),8,WW-8),n[1]+Math.sin(a*1.3)*14-2,Math.sin(a)<0?1:-1,t+i,1.05,ph==='drop')}}
    if(ph==='drop'){label(g,'!',clamp(n[0]+22,14,WW-14),n[1]-22+Math.sin(t*20)*2,20,'#ff4757','#fff',4)}}
   /* hint ghost on the first level */
-  if(!lite&&ph==='ready'&&!this.st&&this.level<=1){const c=W.cr[0],u=(t*.45)%1,pts=[];for(let i=0;i<=24;i++){const a=Math.PI+i/24*Math.PI;pts.push([c.x+Math.cos(a)*34,GY-7+Math.sin(a)*46])}
+  if(!lite&&ph==='ready'&&!this.st&&this.level<=1){const c=W.cr[this.big?Math.min(W.Bs.length,W.cr.length-1):0],u=(t*.45)%1,pts=[];for(let i=0;i<=24;i++){const a=Math.PI+i/24*Math.PI;pts.push([c.x+Math.cos(a)*34,GY-7+Math.sin(a)*46])}
    g.setLineDash([5,6]);g.strokeStyle='rgba(60,55,70,.45)';g.lineWidth=4;g.lineCap='round';g.beginPath();pts.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.stroke();g.setLineDash([]);
    const q=pts[Math.min(24,Math.floor(u*25))];drawPencil(g,q[0],q[1],-.9,.9)}
   /* creatures */
@@ -463,8 +602,8 @@ const Game={
    drawPip(g,c.x,c.y,1,mood,t+i*.6,(tx-c.x)/dl,(ty-c.y)/dl,PIPC[i%2])});
   for(const r of W.rocks)drawRock(g,r.x,r.y,r.rot,1);
   /* the line */
-  if(B){if(W.why==='snap'){g.globalAlpha=.4;drawPencilLine(g,B.wx,B.wy,B.n,false);g.globalAlpha=1;const u=(t*1.6)%1;g.strokeStyle='rgba(255,71,87,'+(1-u*.6)+')';g.lineWidth=2.5;g.beginPath();g.arc(W.snap[0],W.snap[1],10+u*7,0,TAU);g.stroke()}else drawPencilLine(g,B.wx,B.wy,B.n,true)}
-  else if(this.st&&this.st.pts.length){const p=this.st.pts,xs=p.map(q=>q[0]),ys=p.map(q=>q[1]);drawPencilLine(g,xs,ys,p.length,false);const l=p[p.length-1];if(lite){g.fillStyle='#ff4757';dot(g,l[0],l[1],2.2)}else drawPencil(g,l[0],l[1],-.95,.85)}
+  for(const L of W.Bs){if(W.why==='snap'&&W.snapB===L){g.globalAlpha=.4;drawPencilLine(g,L.wx,L.wy,L.n,false);g.globalAlpha=1;const u=(t*1.6)%1;g.strokeStyle='rgba(255,71,87,'+(1-u*.6)+')';g.lineWidth=2.5;g.beginPath();g.arc(W.snap[0],W.snap[1],10+u*7,0,TAU);g.stroke()}else drawPencilLine(g,L.wx,L.wy,L.n,true)}
+  if(this.st&&this.st.pts.length){const p=this.st.pts,xs=p.map(q=>q[0]),ys=p.map(q=>q[1]);drawPencilLine(g,xs,ys,p.length,false);const l=p[p.length-1];if(lite){g.fillStyle='#ff4757';dot(g,l[0],l[1],2.2)}else drawPencil(g,l[0],l[1],-.95,.85)}
   /* swarm */
   for(const b of W.bugs)if(b.on&&!b.gone){drawBug(g,b.x,b.y,b.dir,t+b.ph,1.05,true);if(b.hit>.06){g.strokeStyle='rgba(255,71,87,.8)';g.lineWidth=1.5;g.beginPath();g.moveTo(b.x-7,b.y-8);g.lineTo(b.x-10,b.y-12);g.moveTo(b.x+7,b.y-8);g.lineTo(b.x+10,b.y-12);g.stroke()}}
   /* after a sting, circle the hornet that got through so the gap is obvious */
@@ -473,13 +612,13 @@ const Game={
   g.restore()},
  draw(g){
   const W=this.W,Lv=this.Lv,t=this.t;if(!W){g.fillStyle=PAPER;g.fillRect(0,0,LW,LH);return}
-  const key=Lv.k+':'+Lv.tpl;
+  const key=Lv.k+':'+Lv.tpl+(Lv.big?':big':'');
   if(this.bgKey!==key){if(!this.bg){this.bg=document.createElement('canvas');this.bg.width=LW*2;this.bg.height=LH*2}const bg=this.bg.getContext('2d');bg.setTransform(2,0,0,2,0,0);paper(bg,LW,LH,7);bg.save();cam(bg);drawTerrain(bg,Lv);bg.restore();this.bgKey=key}
   const ph=W.phase,B=W.B;
   g.save();if(this.shake>0)g.translate(Math.sin(t*90)*this.shake*10,Math.cos(t*70)*this.shake*8);
   this.scene(g,false);
   g.restore();
-  if(ph==='ready'&&!this.st&&this.level<=1)label(g,'Draw a shelter over Pip',200,GYS-150,20,'#fff',INKC,5);
+  if(ph==='ready'&&!this.st&&this.level<=1)label(g,this.big?'One shelter for each Pip':'Draw a shelter over Pip',200,this.big?GYS-200:GYS-150,20,'#fff',INKC,5);
   /* loupe: an unobstructed view of the pencil tip, parked away from the finger */
   if(this.st&&this.st.pts.length&&ph==='ready'){const l=this.st.pts[this.st.pts.length-1],tx=l[0]*S,ty=(l[1]-GY)*S+GYS,R0=56,lx=tx<200?LW-72:72;let ly=140;for(const yy of[140,262,384]){ly=yy;if(Math.abs(ty-yy)>130&&!Lv.nests.some(n=>Math.hypot(n[0]*S-lx,(n[1]-GY)*S+GYS-yy)<R0+34))break}
    g.save();g.fillStyle='rgba(60,45,30,.18)';dot(g,lx+2,ly+4,R0+3);g.beginPath();g.arc(lx,ly,R0,0,TAU);g.clip();g.translate(lx-tx,ly-ty);this.scene(g,true);g.restore();
@@ -492,7 +631,10 @@ const Game={
    g.strokeStyle=ph==='won'?'#2ed573':hot?'#ff4757':'#2e86ff';g.lineCap='round';g.beginPath();g.arc(0,0,r-2,-Math.PI/2,-Math.PI/2+TAU*Math.max(f,.001));if(f>0)g.stroke();
    label(g,ph==='won'?'✓':String(Math.ceil(ph==='ready'||ph==='drop'?Lv.time:W.left)),0,1.5,19,hot?'#ff4757':INKC,'#fff',0);g.restore()}
   /* ink meter: a pencil that wears down */
-  {const used=B?W.used:this.st?this.st.len:0,f=clamp(1-used/W.ink,0,1),x0=44,x1=300,y=722;
+  /* Big boards: how many lines are still to draw */
+  if(Lv.big&&(ph==='ready'||ph==='drop')){const n=W.strokes;g.fillStyle='rgba(255,255,255,.92)';g.strokeStyle=INKC;g.lineWidth=2;rr(g,14,676,150,26,13);g.fill();g.stroke();
+   for(let i=0;i<Lv.strokes;i++){g.globalAlpha=i<n?1:.25;drawPencil(g,30+i*22,697,-1.2,.42)}g.globalAlpha=1;label(g,n?n+(n>1?' lines':' line')+' left':'all down',122,689,12,INKC,'#fff',0)}
+  {const used=(W.used||0)+(this.st?this.st.len:0),f=clamp(1-used/W.ink,0,1),x0=44,x1=300,y=722;
    g.fillStyle='rgba(255,255,255,.92)';g.strokeStyle=INKC;g.lineWidth=2.2;rr(g,x0-30,y-17,x1-x0+42,34,17);g.fill();g.stroke();
    const body=x0+18+(x1-x0-84)*f;
    g.fillStyle='#ff8fa3';rr(g,x0-20,y-7,12,14,4);g.fill();g.stroke();g.fillStyle='#c9ccd6';g.fillRect(x0-8,y-7,7,14);g.strokeRect(x0-8,y-7,7,14);
@@ -519,6 +661,6 @@ const Game={
   else for(let i=0;i<2;i++){const a=t*2.5+i*3;drawBug(g,266+Math.cos(a)*24,54+Math.sin(a*1.3)*14,Math.sin(a)<0?1:-1,t+i,1.1,false)}
   label(g,'SCRIBBLE SHIELD',160,166,15,'#fff',INKC,4)}
 };
-Game._t={makeLevel,newWorld,extendStroke,release,step,cands,simulate,trace,SOL,layoutKey};
-AP.register('draw',Game,{title:'Scribble Shield',blurb:'Pip is helpless and the nest is furious. Drag ONE pencil line before the ink runs out; it turns solid, drops into place, and has to keep every stinger off Pip until the clock runs down.'});
+Game._t={makeLevel,newWorld,extendStroke,release,step,cands,simulate,trace,SOL,layoutKey,makeBig,candsSite,simMulti,setScale,BIG,BW};
+AP.register('draw',Game,{big:true,title:'Scribble Shield',blurb:'Pip is helpless and the nest is furious. Drag ONE pencil line before the ink runs out; it turns solid, drops into place, and has to keep every stinger off Pip until the clock runs down.'});
 })();

@@ -13,6 +13,7 @@ const mixc=(a,b,u)=>`rgb(${Math.round(a[0]+(b[0]-a[0])*u)},${Math.round(a[1]+(b[
 const TURN=.17,curAng=t=>t.from*(1-eob(Math.min(1,t.rt/TURN)));
 const live=t=>t.half||(t.valve&&!t.open)?0:t.m;    /* the mask that conducts water right now */
 const COPPER={d:'#8a4a22',m:'#d0803f',h:'#f6c08a',c:'#e9b872'},RUSTP={d:'#5a2d1b',m:'#94502c',h:'#b97a4c',c:'#7d5238'},WETP={d:'#1b5aa8',m:'#3596f2',h:'#d6f1ff'};
+const BIGSLACK=1.05;   /* Big boards: a little extra on top of SLACK for reading a busier wall (a bot that fixes pipes in water order keeps the same share of the clock in Small and Big) */
 const SLACK=[2.55,2.2,1.85,1.5,1.15,1.12,1.12,1.19,1.27,1.37,1.36,1.4,1.13,1.16,1.14,1.14,1.02,1,1,.96];
 const PK=[{col:[255,111,181],n:6,ctr:'#ffd23f'},{col:[255,195,18],n:9,ctr:'#8a5a3c'},{col:[165,94,234],n:5,ctr:'#fff3b0'},{col:[255,99,72],n:7,ctr:'#ffe08a'}];
 
@@ -129,9 +130,15 @@ function plate(g,x,y,cs,t,alt){g.fillStyle=alt?'#3d5f64':'#385a5f';rr(g,x+1.6,y+
 
 const Pipes={
  bestLine(){const n=store.get('pipesSaved',0);return n?n+(n===1?' plant saved':' plants saved'):''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level,20):store.get('pipesLevel',1);this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!this.arc&&!!(AP.big&&AP.big());this.level=arc?Math.min(arc.level,20):store.get(this.lvk(),1);this.setup()},
+ /* Small keeps 'pipesLevel'; Big keeps its own progress ('pipesLevelBig') */
+ lvk(){return this.big&&AP.lvKey?AP.lvKey('pipes'):'pipesLevel'},
  /* difficulty: several dials each move a little per level from 1 (gentle) to 20 (hard), then hold. Arcade keeps the wall small. */
- dial(L,arc){const u=clamp((L-1)/19,0,1),step=a=>a.reduce((n,x)=>n+(L>=x),0);
+ dial(L,arc,big){const D=this.dialS(L,arc);if(!big||arc)return D;
+  /* Big board: same dials by level, on a wall about 2.2 to 2.6 times the cells (6x7 up to 9x12), with more plants and more of each special pipe */
+  const step=a=>a.reduce((n,x)=>n+(L>=x),0),si=step([3,5,7,10,13,17]),sizes=[[6,7],[6,8],[7,8],[7,9],[8,10],[8,11],[9,12]];
+  return Object.assign(D,{C:sizes[si][0],R:sizes[si][1],plants:1+step([2,6,12]),tanks:1+(L>=10),rusty:D.rusty*2,valves:D.valves*2,slip:Math.ceil(D.slip*1.5),slack:D.slack*BIGSLACK})},
+ dialS(L,arc){const u=clamp((L-1)/19,0,1),step=a=>a.reduce((n,x)=>n+(L>=x),0);
   const sizes=[[4,4],[4,5],[5,5],[5,6],[6,6],[6,7],[6,8]],si=Math.min(step([3,5,7,10,13,17]),arc?2:9);
   return{C:sizes[si][0],R:sizes[si][1],                       /* wall: 4x4 up to 6 wide by 8 tall */
    plants:arc?1+(L>=5):1+step([4,12]),tanks:arc?1:1+(L>=13),
@@ -146,11 +153,17 @@ const Pipes={
       a person has to read a crowded wall before the first tap, which the bot does not. The clock now eases from ~34s at level 1 to ~26s at 5 and climbs to ~60s. */
    slack:arc?lerp(1.9,1.2,u):SLACK[clamp(L,1,20)-1]}},
  setup(){
-  const L=this.level,D=this.D=this.dial(L,!!this.arc);
+  const L=this.level,D=this.D=this.dial(L,!!this.arc,this.big);
   Object.assign(this,{fx:new FX(),fxS:new FX(),t:0,over:false,won:false,endT:0,done:false,intro:1.5,started:false,idle:0,taps:0,leakAcc:0,dripAcc:0,tickS:0,hint:null,said:{},leaks:[],wetN:0,leakCost:0,allConn:false,shake:0,tipS:'',tipT:0});
   this.gen(D);
-  const R=this.R,C=this.C,cs=this.cs=Math.min(78,336/C,424/R),ps=this.ps=clamp(cs/58,1,1.3),area=34+92*ps,asm=76*ps+R*cs+area;
-  this.gx=(LW-cs*C)/2;this.gy=Math.max(Math.round(82+76*ps+(670-asm)/2),Math.min(194,746-R*cs-area));   /* the tallest wall sits low enough that its tanks clear the tip strip and leak badge */this.by=this.gy+R*cs+area;
+  const R=this.R,C=this.C;
+  if(this.big){/* Big: a denser wall that still fits the screen (cells stay 38px or more). Smaller plants and tanks buy the room; the wall is centred in what is left */
+   let cs=Math.min(78,364/C),ps;for(;;){ps=clamp(cs/58,.78,1.3);if(117+77*ps+R*cs+34+92*ps<=746||cs<30)break;cs-=.25}
+   const area=34+92*ps,top=117+77*ps;this.cs=cs;this.ps=ps;this.gx=(LW-cs*C)/2;this.gy=Math.round(top+Math.max(0,746-top-R*cs-area)*.4);this.by=this.gy+R*cs+area}
+  else{
+  const cs=this.cs=Math.min(78,336/C,424/R),ps=this.ps=clamp(cs/58,1,1.3),area=34+92*ps,asm=76*ps+R*cs+area;
+  this.gx=(LW-cs*C)/2;this.gy=Math.max(Math.round(82+76*ps+(670-asm)/2),Math.min(194,746-R*cs-area));   /* the tallest wall sits low enough that its tanks clear the tip strip and leak badge */this.by=this.gy+R*cs+area}
+  const cs=this.cs;
   for(const p of this.plants)p.x=this.gx+(p.c+.5)*cs;for(const k of this.tanks)k.x=this.gx+(k.c+.5)*cs;
   this.meter=this.maxT;this.reflood(true);
   for(const t of this.tiles)if(t.wet)t.fill=1;
@@ -257,7 +270,7 @@ const Pipes={
  drips(dt){this.dripAcc+=dt*22;while(this.dripAcc>=1){this.dripAcc--;for(const p of this.plants)if(p.saved&&p.savedT<2.6)this.fx.add({k:'puff',x:p.x+rand(-this.cs*.2,this.cs*.2),y:this.gy+this.R*this.cs+24,vx:rand(-8,8),vy:rand(60,110),g:260,size:rand(1.5,2.4),life:rand(.25,.4),c:'#9be0ff'})}},
  finish(){const frac=clamp(this.meter/this.maxT,0,1),n=this.plants.length;
   if(this.arc){AP.arcade.end(this.won,this.won?60+140*frac:0);return}
-  if(this.won){store.set('pipesSaved',store.get('pipesSaved',0)+n);this.level++;store.set('pipesLevel',this.level);
+  if(this.won){store.set('pipesSaved',store.get('pipesSaved',0)+n);this.level++;store.set(this.lvk(),this.level);
    const stars=frac>.45?3:frac>.2?2:1;
    modal({title:n>1?'Everyone got a drink!':'Saved!',stars,text:`${n>1?n+' plants':'One plant'} watered in ${this.taps} taps with ${Math.ceil(this.meter)}s to spare.${stars<3?' Fewer leaks leaves more time.':''}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}
   else{const k=this.plants.filter(p=>p.saved).length,lc=Math.round(this.leakCost),need=this.tiles.filter(t=>t.net&&!t.fixed&&(t.valve?!t.open:t.m!==t.sol||t.half)).length;
@@ -323,5 +336,5 @@ const Pipes={
   drawPlant(g,px,gy+2*cs+116,{vis:v,saved:wet,kind:0,dir:-1,seed:1,bloom:wet?Math.max(0,1-(T-2.4)*2):0},time,1);
   g.restore()}
 };
-AP.register('pipes',Pipes,{title:'Thirsty Work',blurb:"The greenhouse plants are wilting and the plumbing is a mess. Tap pipes to turn them until water runs from the tank to every pot. Open ends spray water and drain the clock faster."});
+AP.register('pipes',Pipes,{big:true,title:'Thirsty Work',blurb:"The greenhouse plants are wilting and the plumbing is a mess. Tap pipes to turn them until water runs from the tank to every pot. Open ends spray water and drain the clock faster."});
 })();

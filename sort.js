@@ -36,7 +36,8 @@ const Lg={
   if(r.length){const c=r.charCodeAt(r.length-1);if(c>80)r=r.slice(0,-1)+String.fromCharCode(c-HB)}n[i]=Lg.same(r);return n},
  won(t){for(const s of t)if(s.length&&!Lg.complete(s))return false;return true},
  /* every colour has to end as one run, and joining two runs costs at least one pour */
- h(t){const r=[0,0,0,0,0,0,0,0,0,0,0,0];for(const s of t){let p=0;for(let i=0;i<s.length;i++){const c=(s.charCodeAt(i)-64)&15;if(c!==p){r[c]++;p=c}}}let h=0;for(let c=1;c<12;c++)if(r[c])h+=r[c]-1;return h},
+ /* (in Big boards a colour can fill several tubes, so it may end as that many runs) */
+ h(t){const r=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],u=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];for(const s of t){let p=0;for(let i=0;i<s.length;i++){const c=(s.charCodeAt(i)-64)&15;u[c]++;if(c!==p){r[c]++;p=c}}}let h=0;for(let c=1;c<16;c++)if(r[c]>u[c]/UNITS)h+=r[c]-Math.ceil(u[c]/UNITS);return h},
  /* prune drops moves that can never help: a whole single-colour tube into an empty one no bigger, and twin empties */
  moves(t,M,prune){const dn=Lg.doneN(t),out=[];for(let i=0;i<t.length;i++){const a=t[i];if(!a.length||M.lock[i]>dn||Lg.complete(a))continue;const k0=Lg.run(a);let emp=0;
   for(let j=0;j<t.length;j++){const k=Lg.can(t,M,i,j,dn);if(!k)continue;
@@ -56,6 +57,21 @@ function solve(t0,M,budget,W){W=W||1.7;
   if(++nodes>budget)return{moves:null,nodes,cut:true};
   for(const m of Lg.moves(n.t,M,true)){const t=Lg.pour(n.t,m[0],m[1],m[2]),k=key(t),g=n.g+1,o=seen.get(k);if(o!==undefined&&o<=g)continue;seen.set(k,g);push({t,g,f:g*.999+W*Lg.h(t),par:n,mv:m})}}
  return{moves:null,nodes,cut:false}}
+/* the same search, resumable: Big boards run it a few milliseconds per frame so a hard position never stalls a frame.
+   step(ms) returns null while it is still thinking, then the same result solve() would give. */
+function search(t0,M,budget,W){W=W||1.7;
+ const key=t=>{const a=new Array(t.length);for(let i=0;i<t.length;i++)a[i]=M.pre[i]+t[i];a.sort();return a.join('|')};
+ const heap=[],seen=new Map();let nodes=0,res=Lg.won(t0)?{moves:[],nodes:0}:null;
+ const push=n=>{let i=heap.length;heap.push(n);while(i>0){const p=(i-1)>>1;if(heap[p].f<=n.f)break;heap[i]=heap[p];i=p}heap[i]=n};
+ const pop=()=>{const top=heap[0],n=heap.pop(),len=heap.length;if(len){let i=0;for(;;){let c=2*i+1;if(c>=len)break;if(c+1<len&&heap[c+1].f<heap[c].f)c++;if(heap[c].f>=n.f)break;heap[i]=heap[c];i=c}heap[i]=n}return top};
+ push({t:t0,g:0,f:0,par:null,mv:null});seen.set(key(t0),0);
+ return{step(ms){if(res)return res;const end=performance.now()+ms;
+  while(heap.length){const n=pop();
+   if(Lg.won(n.t)){const mv=[];for(let x=n;x.par;x=x.par)mv.push(x.mv);mv.reverse();return res={moves:mv,nodes}}
+   if(++nodes>budget)return res={moves:null,nodes,cut:true};
+   for(const m of Lg.moves(n.t,M,true)){const t=Lg.pour(n.t,m[0],m[1],m[2]),k=key(t),g=n.g+1,o=seen.get(k);if(o!==undefined&&o<=g)continue;seen.set(k,g);push({t,g,f:g*.999+W*Lg.h(t),par:n,mv:m})}
+   if((nodes&7)===0&&performance.now()>end)return null}
+  return res={moves:null,nodes,cut:false}}}}
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 
 /* ---- difficulty dials ----
@@ -74,8 +90,9 @@ function cfgOf(L){const i=Math.min(L,20)-1,x=L>20?Math.min(1,(L-20)/20):0,[nc,sp
   rw:[0,.93,.86,.66,.46,.42,.33,.28,.22,.15,.09,.055,.03,.02,.012,.006,0,0,0,0][i],
   K:i<1?24:6,undo:i<11?5:3}}
 function build(c,R){const sh=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(R()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
- const ids=sh([1,2,3,4,5,6,7,8,9,10]).slice(0,c.nc),pool=[];for(const k of ids)for(let u=0;u<UNITS;u++)pool.push(k);sh(pool);
- const caps=[];for(let k=0;k<c.nc;k++)caps.push(4);for(let k=0;k<c.odd&&k*2+1<c.nc;k++){caps[k*2]=5;caps[k*2+1]=3}sh(caps);
+ /* sets: how many tubes' worth of colour (Big boards repeat colours once all ten are in use) */
+ const ns=c.sets||c.nc,ids=sh([1,2,3,4,5,6,7,8,9,10]).slice(0,c.nc),pool=[];for(let k=0;k<ns;k++)for(let u=0;u<UNITS;u++)pool.push(ids[k%c.nc]);sh(pool);
+ const caps=[];for(let k=0;k<ns;k++)caps.push(4);for(let k=0;k<c.odd&&k*2+1<ns;k++){caps[k*2]=5;caps[k*2+1]=3}sh(caps);
  const t=[],M={cap:[],lock:[],pre:[]};let p=0;
  for(const cp of caps){let s='';for(let k=0;k<cp;k++){const top=k===cp-1;s+=String.fromCharCode(64+pool[p++]+(!top&&c.hid&&R()<c.hid?HB:0))}
   /* hidden layers always sit together at the bottom */
@@ -102,6 +119,54 @@ function makeLevel(L,seed,cf){const solo=!seed&&!cf;seed=seed||SD[L]||0;const c=
   let d=Math.abs(r.moves.length-c.tgt);if(c.rw)d=d*.04+10*Math.abs(Math.sqrt(blind(b.t,b.M,r.moves.length*2+2,R))-Math.sqrt(c.rw));if(d<bd){bd=d;best={t:b.t,M:b.M,sol:r.moves.length,path:r.moves}}
   if(++found>=c.K||bd===0||nodes>90000)break}
  best.cap=c.capF?Math.ceil(best.sol*c.capF)+2:0;if(solo&&CP[L])best.cap=Math.max(CP[L],best.sol+3);best.nc=c.nc;best.undo=c.undo;best.nodes=nodes;return best}
+
+/* ================= Big boards =================
+   A Big level holds about 2.2x the tubes of the same Small level (up to 22 to sort, colours repeat once all ten are in
+   use), so it takes two to three times the pours. Same features arrive at the same level numbers (short and tall tubes,
+   "?" layers, a padlocked spare with twice the count, pour caps with the same slack over the best route).
+   Levels 1-30 are baked: for each, a dozen generated candidates (with or without one extra spare) were played by two
+   bots, a careful one and one that also uses +Tube and Rewind like a player, and the candidate whose win rates came
+   closest to the Small level's (smoothed over neighbours) was kept. Every one was solved, so every one can be won.
+   Past 30 the last ten repeat with the colours shuffled. Token per tube: capacity, optional L+lock, '-', layers. */
+const BIG=[
+"24 0 5|4-DBGD 4-CDAD 4-GGCG 4-BADA 4-CABD 4-DABA 4-CDAA 4- 4-",
+"28 0 5|4-CIIC 4-HGHB 4-HBIG 4-IBIG 4-GBGI 4-HHBH 4-GBGH 4-CCHI 4-GIBB 4- 4-",
+"36 0 5|4-AHIA 4-ABBJ 4-IJAA 4-ADGC 4-AJCJ 4-JBAD 4-HIJC 4-HCIG 4-HGHG 4-HDBD 4-HHJJ 4- 4- 4-",
+"38 0 5|4-HBHF 4-FIBD 4-AIBE 4-BFFE 4-DEDH 4-BFII 4-BDHF 4-BFEE 4-ADBD 4-DEAE 4-FDEA 4- 3- 4-",
+"44 0 5|4-IJHB 4-IHJH 4-ICHH 4-ICJB 4-IGIA 4-IFHC 4-BIBB 4-CGGD 4-BCHF 4-DAFG 4-DCCF 4-JDAB 4-CHBA 4- 3- 4-",
+"41 59 5|4-DIAG 4-IJAI 4-AJGJ 4-HGEI 4-EGDA 4-HHBE 4-JGAB 4-IDGA 4-GBDB 4-BDGD 4-HDIB 4-AEBB 4-DIIA 4- 3-",
+"43 62 5|4-HCCA 4-IDDB 4-IBDG 4-CFDC 4-IDJF 4-GFGF 4-DHAH 4-IAJA 4-AACH 4-DFCG 4-CJJC 4-FFBD 4-FBAA 3- 3- 4-",
+"48 70 5|4-BDDJ 4-QCHF 4-BEHF 4-JJAE 4-VAIF 4-YGDI 4-AGEI 4-JCJJ 4-YBFC 4-JBBF 4-RGII 4-VAIJ 4-XDAB 4-VWCB 4-UQAH 4- 3- 4-",
+"50 69 5|4-QGFI 4-GDDC 4-UGJC 4-YDFJ 4-AECI 4-FHBD 4-DHCI 4-BCBA 4-QCIE 4-FIHD 4-ZXFC 4-WVBH 4-XVCD 4-XIHD 4-VJIE 4- 4L2-",
+"50 67 5|4-SEGJ 4-SQGA 4-QFIA 4-TRHI 4-DJGD 4-WXGD 4-ACIJ 4-QJIE 4-TVIF 4-BAGG 4-JAHD 4-WZTJ 4-EIBH 4-EBDJ 4-YCIF 4- 4- 4L2-",
+"60 73 5|4-XRAG 4-UJIA 4-AEBC 4-QUHI 4-YDCH 4-TUJC 4-TWGH 4-DIDI 4-TEAA 4-XGFJ 4-XYVE 4-WJDG 4-SEBC 4-JCCJ 4-SGHJ 4-YXVA 4-VZGD 4-RAIE 4- 4- 4L2-",
+"56 70 3|4-STDC 4-ZDDG 4-WFIF 4-QZCB 4-XWRE 4-ZXHD 4-ZIEE 4-RICJ 4-YABH 4-QWJB 4-DEHA 4-SVHA 4-ZUCA 4-UQGC 4-SWWB 4-XXAB 4-UTBF 4-WDJE 4- 4- 4L4-",
+"63 76 3|4-VHBC 4-SCBG 3-ZFB 4-XDAI 4-RYRB 4-ZUUJ 3-SJI 4-QTBG 4-URCC 4-AEDD 4-VQZF 5-QUDJF 5-XYIGI 4-ZUCF 4-QDEI 4-WCJA 4-VTXD 4-QIEF 4- 4- 4L4-",
+"61 78 3|4-TSIE 4-ZDDC 5-WUCBA 4-RYSB 4-YQGG 4-ZAEB 4-SDCJ 4-UUGC 4-TIAD 4-WSJF 4-BHEB 3-UJG 4-DJHB 4-QXFG 4-UWYA 3-VZA 4-ZQYH 5-TYBFI 4- 4- 4L4-",
+"65 82 3|5-XXSHF 4-XUQC 4-REIE 4-TVRC 4-VHDC 4-RZYA 4-ZYHD 4-QDBJ 4-WQBE 4-YAGE 4-UAFF 3-GJJ 4-YGDD 4-ZYRB 3-YTJ 4-ZBEA 4-VTYG 5-VGHEH 4-SWWA 4-SFCC 4- 4- 4L4-",
+"72 86 3|4-UBAB 4-YGIF 4-QUCJ 3-SJC 4-VRAD 5-XWTJC 4-QHDF 4-UYDI 4-XFJA 4-GHCB 4-VCIH 4-YBDG 4-QXEF 4-WIHD 5-WUQBE 4-UFJJ 4-QVZC 3-EBC 4-WYDJ 4-TGHB 4- 4- 4L6-",
+"61 83 3|4-QWFA 4-HJEJ 4-VBBD 4-YRHD 4-QEBC 5-SGFDA 4-WGIG 4-UVHH 4-TVID 4-EDAD 4-XZCJ 4-YWSF 3-SII 4-UUJC 4-JAIA 5-XBBFJ 3-HBF 4-YRAH 4-SEDJ 4-SWWE 4- 4- 4L5-",
+"69 96 3|4-YXGA 4-WWZE 5-RUQBD 5-VQXCF 5-TSGBF 4-SYSI 4-ZQHJ 4-VUIB 3-ACD 4-XWUJ 4-SJFH 4-QZGJ 4-RCAG 4-XRFH 3-TIJ 4-RGHI 4-SUTF 4-TUIF 4-YABD 3-UTE 4- 4- 4L5-",
+"71 89 3|4-ZTCA 5-RWUZA 4-YTZI 4-VSRJ 4-CGCE 4-ZSZC 4-STWF 3-YFD 4-XJAC 4-GEBH 4-ZRWH 4-ZXVE 4-XCCB 4-VIAA 4-YJIH 4-RDCF 4-WACI 5-VVUBD 4-UWQH 3-ZBD 4-XYEG 4-ZEDA 4- 4- 4- 4L5-",
+"68 81 3|4-SXEF 4-XQBF 4-YXGD 4-QAHG 4-RGJC 4-DBIJ 4-BIJA 4-YIAE 4-WFCD 4-ZTCC 4-WTJB 3-VUI 4-VTAE 4-RBJH 5-SYTDH 4-VGHI 4-UHDD 4-UUQC 4-RIDI 3-ZGD 5-ZWCEI 4-QFFI 4- 4- 4- 4L4-",
+"71 85 3|3-XGD 4-XCIA 4-ZZVI 4-YXFD 4-GHII 4-RACJ 3-WFF 4-QDJD 4-UWCJ 4-QUUJ 4-TCAH 4-UFDI 4-VGJB 5-SWXEA 5-WRVFG 4-WUIA 4-SGEF 4-QCBF 4-RVFE 4-WRTB 4-XZCI 4-XRWD 4- 4- 4L4-",
+"70 84 3|4-UURA 4-YHJJ 4-UQFD 4-RSUI 4-RJFH 3-TXA 4-TWVI 4-WTGH 4-RZHB 3-ZXH 5-SWTCJ 4-VTRD 4-VQSG 4-XUQG 4-YXYI 4-SYCE 4-ZZAH 4-RRHD 4-UUTF 4-WVCA 5-YTWDH 4-VSQD 4- 4- 4- 4L4-",
+"72 86 3|4-SIIE 4-QUIA 4-UAAF 4-XWBH 4-ZUJJ 3-XWG 4-WQTE 3-JBC 4-WEBG 4-SRHD 4-SUXD 4-SRJE 4-USXD 4-YHBA 4-RUHJ 5-TYAFF 4-TVFA 4-YSWJ 4-QTAA 4-UFFD 5-WEFCB 4-YYJA 4- 4- 4L4-",
+"72 86 3|4-YVRA 3-UBH 5-VCHHB 4-RXBD 4-SYJE 4-XVEG 4-BEFC 4-RZFD 3-JFG 4-QYGB 4-ZFJI 4-VRJI 4-TTXB 4-USXE 5-TQZDE 4-RIAA 4-TWJD 4-SWAI 4-TWCC 4-WDGC 4-AHDA 4-REDI 4- 4- 4L4-",
+"76 91 3|4-QSIA 3-XIA 4-YBCA 4-XWHB 4-XUEG 4-QSTI 4-QEJB 5-ZQRSG 4-VQIF 5-ZCGEC 4-WVQF 4-WTED 3-RRG 4-UTZC 4-VWTB 4-YYUD 4-QYQF 4-XYXJ 4-RUTI 4-QZFF 4-ZXXD 4-YZYC 4- 4- 4L8-",
+"73 87 3|4-ZSRH 4-QYEJ 4-YZGA 5-QURRF 3-TUE 4-VZED 5-SRYGI 4-XUCC 4-WXTB 4-QTVF 4-QVSJ 4-WQXH 4-UTWF 4-UEAD 4-YREC 4-ZQUI 4-JHAC 4-WWIH 4-YTRH 3-VQD 4-RWAF 4-QJEC 4- 4- 4L8-",
+"77 92 3|4-YRUB 3-SUC 5-QVXQE 5-SVQDA 4-URQD 4-VUVF 4-SSGH 4-SRWF 4-XVWE 3-STD 4-VYWB 5-QTYCG 4-QZVB 4-QZGC 3-SVJ 4-ZSJC 4-UYXG 4-YTYF 4-XYYJ 4-TVXG 4-ZUHB 4-XTRJ 4- 4- 4L6-",
+"77 92 3|4-WVYB 4-RWQE 3-VYH 4-YVDE 4-SSVD 4-WYWB 4-ZIEA 4-WRXJ 4-ZSQE 4-XTRA 4-QZAI 4-XJCA 3-YSI 5-UTXZJ 5-RTTQB 4-GAAE 4-VSDE 4-RVWJ 4-RVUH 4-TSSB 4-RQFH 4-RQWH 4- 4L8-",
+"75 89 3|4-ZXWF 4-QCFE 3-USH 4-TQFI 4-YCEJ 4-RWQE 5-VURCA 4-SRXE 4-YXFJ 4-TYQI 4-TTZI 4-ZYSD 4-SRRD 4-UZXI 4-QYDE 4-WUWE 4-TXBG 4-YRQF 4-QYYE 4-XUXG 3-ZFF 5-WZWRC 4- 4- 4L6-",
+"79 94 3|3-VRJ 4-XTCG 4-VURD 5-XYVVA 4-YXXG 5-RZUDG 4-UZJC 4-RYSE 3-QRI 4-SRHG 4-QVCC 4-WTVA 4-WVFD 4-ZFBG 4-QWXB 4-XQXJ 4-YUJA 4-RVIE 4-UYVA 4-SRID 4-RTVC 4-RTZE 4- 4- 4L8-"];
+function bigLevel(L){const n=BIG.length,w=Math.min(10,n),src=L<=n?L:n-w+1+((L-n-1)%w),[hd,body]=BIG[src-1].split('|'),[sol,cap,undo]=hd.split(' ').map(Number);
+ let perm=null;if(L>n){const R=rng(L*7919+5),a=[1,2,3,4,5,6,7,8,9,10];for(let i=9;i>0;i--){const j=Math.floor(R()*(i+1));[a[i],a[j]]=[a[j],a[i]]}perm=[0].concat(a)}
+ const t=[],M={cap:[],lock:[],pre:[]};let u=0;
+ for(const tok of body.split(' ')){const m=/^(\d)(?:L(\d+))?-(.*)$/.exec(tok);let q=m[3];
+  if(perm)q=q.replace(/./g,ch=>{const c=ch.charCodeAt(0)-64,h=c>16?16:0;return String.fromCharCode(64+perm[c-h]+h)});
+  t.push(q);u+=q.length;M.cap.push(+m[1]);M.lock.push(+(m[2]||0))}
+ M.pre=M.cap.map((cp,i)=>cp+(M.lock[i]?'L'+M.lock[i]:''));
+ return{t,M,sol,cap,undo,nc:u/UNITS,path:null}}
 
 /* ================= drawing ================= */
 function segs(s){const o=[];for(let i=0;i<s.length;i++){const c=s.charCodeAt(i),v=c>80?0:c-64,q=o[o.length-1];if(q&&q.v===v)q.n++;else o.push({v,n:1})}return o}
@@ -200,26 +265,33 @@ const ICON={undo:'<path d="M9 6.5L4.5 11 9 15.5" fill="none" stroke="currentColo
  tube:'<path d="M8 4v12.5a4 4 0 0 0 8 0V4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/><path d="M6.3 3.6h11.4" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M12 8.6v6M9 11.6h6" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/>'};
 
 const Game={
- _L:Lg,_solve:solve,_make:makeLevel,_cfg:cfgOf,
- bestLine(){const m=store.get('sortStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level+1,7):store.get('sortLevel',1);this.seed=arc?1+Math.floor(Math.random()*1e6):0;this.setup()},
+ _L:Lg,_solve:solve,_make:makeLevel,_cfg:cfgOf,_build:build,_rng:rng,_big:bigLevel,_BIG:BIG,
+ bestLine(){let n=0;for(const key of['sortStars','sortStarsBig']){const m=store.get(key,{});for(const k in m)n+=m[k]}return n?'★ '+n:''},
+ /* Big boards: Small/Big is picked on the menu; arcade rounds are always Small. Big keeps its own level and stars. */
+ lvKey(){return AP.lvKey?AP.lvKey('sort'):'sortLevel'},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.level=arc?Math.min(arc.level+1,7):store.get(this.lvKey(),1);this.seed=arc?1+Math.floor(Math.random()*1e6):0;this.setup()},
  setup(){
-  const lv=makeLevel(this.level,this.seed);
+  const lv=this.big?bigLevel(this.level):makeLevel(this.level,this.seed);
   this.t=lv.t.slice();this.M={cap:lv.M.cap.slice(),lock:lv.M.lock.slice(),pre:lv.M.pre.slice()};this.sol=lv.sol;this.cap=lv.cap||(this.arc?Math.ceil(lv.sol*2.2)+2:0);this.nc=lv.nc;
-  Object.assign(this,{tm:0,over:false,winT:0,sel:null,moves:0,hist:[],an:[],sp:[],idle:0,stuck:0,dead:false,hint:null,dirty:true,shake:0,tapAt:.45,warned:false,tip:null,chips:[],q:[]});
+  Object.assign(this,{srch:null,tm:0,over:false,winT:0,sel:null,moves:0,hist:[],an:[],sp:[],idle:0,stuck:0,dead:false,hint:null,dirty:true,shake:0,tapAt:.45,warned:false,tip:null,chips:[],q:[]});
   this.fx=new FX();this.fxS=new FX();this.uses={undo:lv.undo,tube:1};
   this.T=this.t.map((s,i)=>this.newTube(i,s,-.1-i*.045));
   this.layout(true);
   hud('Pour Decisions','','');
   dock([{id:'undo',label:'Undo',icon:ICON.undo,n:this.uses.undo,fn:()=>this.undo(),aria:'Take back the last pour'},{id:'tube',label:'Tube',icon:ICON.tube,n:1,fn:()=>this.addTube(),aria:'Add an empty tube'}]);
-  if(!this.arc)this.tip={1:['Tap a tube, then tap where to pour it','Goal: each colour alone in its own tube'],2:['A pour only lands on its own colour','or in an empty tube'],4:['The short orange tube only holds 3:','park colours there, finish them elsewhere'],6:['Pours are now counted: see the top right'],8:['? layers show their colour once uncovered'],9:['The locked tube opens after you','sort the number of tubes on its padlock'],13:['Short orange tubes hold 3 and never cork.','Tall tubes hold 5 but still cork at 4 alike.']}[this.level]||null;
+  if(!this.arc)this.tip={1:this.big?['Big board: some colours fill two tubes','Cork every tube with a single colour']:['Tap a tube, then tap where to pour it','Goal: each colour alone in its own tube'],2:['A pour only lands on its own colour','or in an empty tube'],4:['The short orange tube only holds 3:','park colours there, finish them elsewhere'],6:['Pours are now counted: see the top right'],8:['? layers show their colour once uncovered'],9:['The locked tube opens after you','sort the number of tubes on its padlock'],13:['Short orange tubes hold 3 and never cork.','Tall tubes hold 5 but still cork at 4 alike.']}[this.level]||null;
  },
  newTube(i,s,ap){return{i,cap:this.M.cap[i],lockN:this.M.lock[i],open:this.M.lock[i]?0:1,lift:0,wob:0,wig:0,corkT:-1,seen:Math.max(0,s.length-1),rev:0,ap,busy:0,x:0,y:0,hx:0,hy:0,row:0}},
- layout(snap){const T=this.T,n=T.length,rows=n<=5?1:2,r1=rows===1?n:Math.ceil(n/2);let mc=4;for(const tb of T)mc=Math.max(mc,tb.cap);
+ layout(snap){if(this.big)return this.layoutBig(snap);const T=this.T,n=T.length,rows=n<=5?1:2,r1=rows===1?n:Math.ceil(n/2);let mc=4;for(const tb of T)mc=Math.max(mc,tb.cap);
   const sp=Math.min(88,378/r1);let s=rows===1?clamp(sp/46,1,1.7):clamp(sp/46,1,1.32);s=Math.min(s,(rows===1?330:200)/(13+mc*26));
   const mh=(13+mc*26)*s,yB=rows===1?[410+mh/2]:[352,658];this.sp_=sp;this.rows=[];
   T.forEach((tb,k)=>{dims(tb,s);const r=k<r1?0:1,cnt=r?n-r1:r1,q=r?k-r1:k;tb.row=r;tb.hx=200+(q-(cnt-1)/2)*sp;tb.yB=yB[r];tb.hy=yB[r]-tb.Ht;if(snap||tb.fresh){tb.x=tb.hx;tb.y=tb.hy;tb.fresh=0}
    const R=this.rows[r]||(this.rows[r]={x0:1e9,x1:-1e9,y:yB[r],s});R.x0=Math.min(R.x0,tb.hx-sp/2-2);R.x1=Math.max(R.x1,tb.hx+sp/2+2)})},
+ /* Big: three rows (four past 27 tubes) between the sign and the dock; every tube keeps a tap column of 37px or more */
+ layoutBig(snap){const T=this.T,n=T.length,rows=n<=10?2:n<=27?3:4,per=Math.ceil(n/rows);let mc=4;for(const tb of T)mc=Math.max(mc,tb.cap);
+  const top=150,bot=700,rh=(bot-top)/rows,sp=Math.min(88,378/per),s=Math.min(1.25,sp/44,(rh-24)/(51+mc*26));this.sp_=sp;this.rows=[];
+  T.forEach((tb,k)=>{dims(tb,s);const r=Math.floor(k/per),cnt=Math.min(per,n-r*per),q=k-r*per,yB=top+rh*(r+1)-30;tb.row=r;tb.hx=200+(q-(cnt-1)/2)*sp;tb.yB=yB;tb.hy=yB-tb.Ht;if(snap||tb.fresh){tb.x=tb.hx;tb.y=tb.hy;tb.fresh=0}
+   const R=this.rows[r]||(this.rows[r]={x0:1e9,x1:-1e9,y:yB,s});R.x0=Math.min(R.x0,tb.hx-sp/2-2);R.x1=Math.max(R.x1,tb.hx+sp/2+2)})},
  hit(p){let best=-1,bd=1e9;for(const tb of this.T){const dx=Math.abs(p.x-tb.x);if(dx>this.sp_/2+2||p.y<tb.y-34*tb.s||p.y>tb.yB+24)continue;if(dx<bd){bd=dx;best=tb.i}}return best},
  down(p){if(this.over||this.winT||this.tm<this.tapAt)return;
   for(const c of this.chips)if(Math.abs(p.x-c.x)<=c.w/2+4&&Math.abs(p.y-c.y)<=23){sfx.tap();c.fn();return}
@@ -245,7 +317,7 @@ const Game={
   this.restore(this.hist.pop());dockSet('undo',--this.uses.undo);closeModal();sfx.whoosh()},
  /* dead end: go back to the last position that could still be finished, for the price of one undo */
  rewind(){if(this.winT||this.an.length||!this.hist.length||this.uses.undo<=0){sfx.nope();return}
-  let n=0;while(this.hist.length){this.restore(this.hist.pop());n++;const r=solve(this.t,this.M,4000);if(r.moves||r.cut)break}
+  let n=0;while(this.hist.length){this.restore(this.hist.pop());n++;const r=solve(this.t,this.M,this.big?1500:4000);if(r.moves||r.cut)break}
   dockSet('undo',--this.uses.undo);sfx.whoosh();this.fx.text(LW/2,150,n>1?`Back ${n} pours`:'Back 1 pour','#ffd23f',20,1.1)},
  restore(h){
   for(let i=0;i<this.t.length;i++){let s=i<h.t.length?h.t[i]:'';const tb=this.T[i];
@@ -290,6 +362,8 @@ const Game={
   const busy=this.an.length>0||this.T.some(tb=>tb.corkT>=0&&tb.corkT<1);
   if(this.winT||(!busy&&Lg.won(this.t))){if(!this.winT){sfx.win();this.fxS.confetti();this.sel=null}this.winT+=dt;if(this.winT>1.6)this.win();return}
   if(busy){this.stuck=0;return}
+  if(this.dirty&&this.big){this.dirty=false;this.srch=search(this.t,this.M,4000);this.hint=null;this.dead=false}
+  if(this.srch){const r=this.srch.step(5);if(r){this.srch=null;this.hint=r.moves&&r.moves.length?r.moves[0]:null;this.dead=!r.moves&&!r.cut}}
   if(this.dirty){this.dirty=false;const r=solve(this.t,this.M,4000);this.hint=r.moves&&r.moves.length?r.moves[0]:null;this.dead=!r.moves&&!r.cut}
   if(this.cap&&this.moves>=this.cap){this.stuck+=dt;if(this.stuck>.35)this.lose('pours');return}
   if(!Lg.moves(this.t,this.M,false).length){this.stuck+=dt;if(this.stuck>.5)this.lose('stuck')}else this.stuck=0},
@@ -297,17 +371,17 @@ const Game={
   if(why==='stuck'){if(this.uses.tube>0)b.push({t:'Add an empty tube',p:1,f:()=>this.addTube()});if(this.uses.undo>0&&this.hist.length)b.push({t:'Rewind to before the mistake',p:!b.length,f:()=>this.rewind()})}
   if(this.arc){if(!b.length){AP.arcade.end(false);return}b.push({t:'Give up this round',f:()=>AP.arcade.end(false)})}
   else b.push({t:'Try again',p:!b.length,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''});
-  modal(why==='stuck'?{title:'Nothing left to pour',text:'No tube can be poured anywhere: every top colour is blocked.',btns:b}:{title:'Out of pours',text:`The ${this.cap} pours ran out with ${this.nc-Lg.doneN(this.t)} ${this.nc-Lg.doneN(this.t)===1?'colour':'colours'} still mixed. It can be done in ${this.sol}.`,btns:b})},
+  modal(why==='stuck'?{title:'Nothing left to pour',text:'No tube can be poured anywhere: every top colour is blocked.',btns:b}:{title:'Out of pours',text:`The ${this.cap} pours ran out with ${this.nc-Lg.doneN(this.t)} ${this.big?(this.nc-Lg.doneN(this.t)===1?'tube':'tubes'):(this.nc-Lg.doneN(this.t)===1?'colour':'colours')} still mixed. It can be done in ${this.sol}.`,btns:b})},
  win(){this.over=true;const m=this.moves,s=this.sol,st=m<=s+1+Math.floor(s*.1)?3:m<=Math.ceil(s*1.4)+2?2:1;
   if(this.arc){AP.arcade.end(true,80+st*40);return}
-  const M=store.get('sortStars',{});M[this.level]=Math.max(st,M[this.level]||0);store.set('sortStars',M);
-  this.level++;store.set('sortLevel',this.level);
-  modal({title:'All sorted!',stars:st,text:`${this.nc} colours sorted in ${m} pours. ${m<=s?'That matches the best route we know.':'Our best route takes '+s+'.'}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
+  const sk=this.big?'sortStarsBig':'sortStars',M=store.get(sk,{});M[this.level]=Math.max(st,M[this.level]||0);store.set(sk,M);
+  this.level++;store.set(this.lvKey(),this.level);
+  modal({title:'All sorted!',stars:st,text:`${this.nc} ${this.big?'tubes':'colours'} sorted in ${m} pours. ${m<=s?'That matches the best route we know.':'Our best route takes '+s+'.'}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  draw(g){
   const t=this.tm;blit(g,bg(),0,0);
   g.save();if(this.shake>0)g.translate(Math.sin(t*70)*this.shake*8,0);
   for(const R of this.rows)if(R)shelf(g,R.x0,R.x1,R.y+2,R.s);
-  for(const tb of this.T)if(tb.cap!==UNITS&&tb.ap>.5){const ty=tb.yB+2+14*tb.s+12,sh=tb.cap<UNITS;g.fillStyle='rgba(8,10,40,.35)';rr(g,tb.x-23,ty-8,46,19,9.5);g.fill();g.fillStyle=sh?'#ffd08a':'#cfe6ff';rr(g,tb.x-23,ty-9.5,46,19,9.5);g.fill();label(g,'max '+tb.cap,tb.x,ty+.5,12.5,'#2b1d3a','',0)}
+  for(const tb of this.T)if(tb.cap!==UNITS&&tb.ap>.5){const ty=tb.yB+2+14*tb.s+12,sh=tb.cap<UNITS;const lw=Math.min(46,this.sp_-3);g.fillStyle='rgba(8,10,40,.35)';rr(g,tb.x-lw/2,ty-8,lw,19,9.5);g.fill();g.fillStyle=sh?'#ffd08a':'#cfe6ff';rr(g,tb.x-lw/2,ty-9.5,lw,19,9.5);g.fill();label(g,'max '+tb.cap,tb.x,ty+.5,lw<46?11:12.5,'#2b1d3a','',0)}
   const dn=Lg.doneN(this.t),src=new Set(this.an.map(a=>a.i));
   for(const tb of this.T){const u=tb.ap;if(u<=0)continue;
    g.fillStyle='rgba(8,10,40,.28)';ell(g,tb.x,tb.yB+3,tb.w*.62*Math.min(1,u),3.2*tb.s);
@@ -361,6 +435,6 @@ const Game={
    drawTube(g,a2,sg([2,1],[3,1],[1,2-2*p]),px,py,ang,-a2.w/2,{t})}
  }
 };
-function rowsMid(G){return G.rows.length>1?(G.rows[0].y+G.rows[1].y)/2-60:300}
-AP.register('sort',Game,{title:'Pour Decisions',blurb:"Glass tubes of layered colour. Tap one to lift it, tap another to pour: the top colour only goes onto its own kind or into an empty tube. Get every colour alone in a tube and it's corked. Later: hidden layers, locked tubes and a pour limit."});
+function rowsMid(G){const R=G.rows.filter(Boolean);return R.length>1?R.reduce((a,r)=>a+r.y,0)/R.length-60:300}
+AP.register('sort',Game,{big:true,title:'Pour Decisions',blurb:"Glass tubes of layered colour. Tap one to lift it, tap another to pour: the top colour only goes onto its own kind or into an empty tube. Get every colour alone in a tube and it's corked. Later: hidden layers, locked tubes and a pour limit."});
 })();

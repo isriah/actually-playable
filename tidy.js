@@ -114,8 +114,10 @@ function dials(D){const k=clamp((D-1)/19,0,1),lo=Math.min(7,4+Math.floor((D+4)/8
   trW:D<3?4:D<4?1:D<5?.6:Math.max(.08,.12-(D-5)*.003),hints:D<10?3:D<16?2:1}}
 
 /* ---------- the room: an isometric cutaway, painted once into an offscreen canvas ---------- */
-const A=520,CX=560,Y0=160,WALL=150,WW=1120,WH=770,RS=2;
-const iso=(p,q,h=0)=>[CX+p-q,Y0+(p+q)/2-h];
+const A=520,CX=560,Y0=160,WALL=150,WW=1120,WH=770;
+/* Z is the room's scale on screen: 1 in Small, 1.5 in Big. The clutter stays the same size, so a Big room has 2.25x the floor to fill. */
+let Z=1;
+const iso=(p,q,h=0)=>[(CX+p-q)*Z,(Y0+(p+q)/2-h)*Z];
 function quad(g,a,b,c,d,fill){g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.lineTo(c[0],c[1]);g.lineTo(d[0],d[1]);g.closePath();g.fillStyle=fill;g.fill();g.strokeStyle=fill;g.lineWidth=.7;g.stroke()}
 function ibox(g,p0,q0,p1,q1,h0,h1,c){
  quad(g,iso(p0,q1,h0),iso(p1,q1,h0),iso(p1,q1,h1),iso(p0,q1,h1),shade(c,-.2));
@@ -135,8 +137,9 @@ function spot(p,q){if(p<16||q<16||p>A-16||q>A-16)return null;
 function wallBase(g,col){g.fillStyle=col;g.fillRect(0,0,A,WALL);g.fillStyle='rgba(255,255,255,.12)';for(let s=6;s<A;s+=36)g.fillRect(s,0,18,WALL-36);
  g.fillStyle=shade(col,-.09);g.fillRect(0,WALL-34,A,34);g.fillStyle='rgba(255,255,255,.6)';g.fillRect(0,WALL-37,A,4);g.fillStyle=CREAM;g.fillRect(0,WALL-9,A,9);
  g.fillStyle=lin(g,0,0,0,26,'rgba(90,45,10,.13)','rgba(90,45,10,0)');g.fillRect(0,0,A,26)}
-function buildRoom(P){
- const cv=document.createElement('canvas');cv.width=WW*RS;cv.height=WH*RS;const g=cv.getContext('2d');g.scale(RS,RS);g.lineJoin='round';g.lineCap='round';
+function buildRoom(P,z){
+ const RS=(z>1?1.5:2)*z,z0=Z;Z=1;
+ const cv=document.createElement('canvas');cv.width=Math.ceil(WW*RS);cv.height=Math.ceil(WH*RS);const g=cv.getContext('2d');g.scale(RS,RS);g.lineJoin='round';g.lineCap='round';
  let sd=11;const sr=()=>(sd=sd*16807%2147483647)/2147483647;
  g.save();g.shadowColor='rgba(25,15,70,.5)';g.shadowBlur=36*RS;g.shadowOffsetY=30*RS;quad(g,iso(-10,-10),iso(A,-10),iso(A,A),iso(-10,A),'#3a3470');g.restore();
  quad(g,iso(-10,A),iso(A,A),iso(A,A,-18),iso(-10,A,-18),'#b08f63');quad(g,iso(A,-10),iso(A,A),iso(A,A,-18),iso(A,-10,-18),'#d2b383');
@@ -207,9 +210,9 @@ function buildRoom(P){
   g.fillStyle='rgba(60,20,40,.12)';ell(g,x+2,y-32,23,10);g.strokeStyle='rgba(60,20,40,.18)';g.lineWidth=1.3;g.beginPath();g.moveTo(x-30,y-40);g.quadraticCurveTo(x-34,y-12,x-22,y+8);g.moveTo(x+30,y-38);g.quadraticCurveTo(x+36,y-12,x+24,y+8);g.stroke();
   [x,y]=iso(44,500);for(let i=0;i<7;i++){const a=-Math.PI/2+(i-3)*.52,L=24+(i%2)*8;g.save();g.translate(x,y-24);g.rotate(a);g.fillStyle=lin(g,0,-7,0,7,'#58c070','#2c8548');g.beginPath();g.ellipse(L*.62,0,L*.5,7.5,0,0,TAU);g.fill();g.strokeStyle='rgba(255,255,255,.3)';g.lineWidth=1;g.beginPath();g.moveTo(4,0);g.lineTo(L,0);g.stroke();g.restore()}
   g.fillStyle=lin(g,x-13,0,x+13,0,'#f08a5c','#b9552f');g.beginPath();g.moveTo(x-13,y-22);g.lineTo(x+13,y-22);g.lineTo(x+10,y+2);g.quadraticCurveTo(x,y+8,x-10,y+2);g.fill();g.fillStyle='#f6a37a';rr(g,x-14.5,y-25,29,6,2.5);g.fill()}
- return cv}
+ Z=z0;return cv}
 let roomC=null,roomI=-1;
-function getRoom(i){if(roomI!==i){roomC=null;roomC=buildRoom(PAL[i]);roomI=i}return roomC}
+function getRoom(i,z){const k=i+'|'+z;if(roomI!==k){roomC=null;roomC=buildRoom(PAL[i],z);roomI=k}return roomC}
 
 /* ---------- screen layout ---------- */
 const VX=LW/2,VTOP=208,VY=VTOP+(LH-VTOP)/2;
@@ -244,13 +247,15 @@ const ARTI=[['tee',470,400,.5],['book',612,372,-.4],['disc',540,452,0],['duck',6
 let artBg=null;
 
 const Tidy={
- bestLine(){const s=store.get('tidyStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
+ isBig(){return!!(AP.big&&AP.big())},
+ bestLine(){const s=store.get(this.isBig()?'tidyStarsBig':'tidyStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
  dials,
- begin(arc){this.arc=arc||null;this.level=arc?arc.level:store.get('tidyLevel',1);this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!arc&&this.isBig();this.lvKey=AP.lvKey?AP.lvKey('tidy'):'tidyLevel';this.level=arc?arc.level:store.get(this.lvKey,1);this.setup()},
  setup(){
-  const L=this.level,arc=this.arc;this.room=getRoom((L-1)%PAL.length);
+  const L=this.level,arc=this.arc;Z=this.big?1.5:1;this.room=getRoom((L-1)%PAL.length,Z);
   /* arcade rounds stay small and short, but climb the same curve half again as fast (round 9 plays like level 13) */
   const dl=this.dl=this.dials(arc?Math.min(1+(L-1)*1.5,14):L);if(arc){dl.types=Math.min(4+L,9);dl.lo=3;dl.hi=5}
+  if(this.big){dl.lo=Math.round(dl.lo*2.2);dl.hi=Math.round(dl.hi*2.2);dl.sig/=Z;dl.trW*=1.5;dl.hints++}  /* a longer level gets a little more help, so the curve matches Small */
   const nT=dl.types,lo=dl.lo,hi=dl.hi;this.cap=dl.cap;
   this.rem={};const list=[];
   for(const t of shuffle(KEYS.slice()).slice(0,nT)){const c=rnd(lo,hi);this.rem[t]=c;for(let i=0;i<c;i++)list.push(t)}
@@ -266,18 +271,18 @@ const Tidy={
    const I=IT[t];its.push({t,spr:I.spr[rnd(0,I.spr.length-1)],x:best.x,y:best.y,d:best.d,rot:I.up?rand(-.3,.3):rand(-1.3,1.3),flip:Math.random()<.5,wob:0,born:0,blk:false,cov:null,dim:0})}
   its.sort((a,b)=>a.d-b.d);its.forEach((it,i)=>it.born=-.15-i/its.length*.55);
   this.items=its;this.cover(true);this.tray=[];this.fl=[];this.slots=[0,1,2].map(()=>({o:null,st:'idle',tm:0,sq:0,pop:0}));
-  this.fx=new FX();this.fxS=new FX();this.t=0;this.over=false;this.endT=0;this.endFn=null;this.trayUses=0;this.hints=dl.hints;this.backs=1;this.hint=null;this.ptr=null;this.vx=this.vy=0;
+  this.fx=new FX();this.fxS=new FX();this.t=0;this.over=false;this.endT=0;this.endFn=null;this.trayUses=0;this.hints=dl.hints;this.backs=this.big?2:1;this.hint=null;this.ptr=null;this.vx=this.vy=0;
   this.intro=1.7;this.warned=false;this.told=false;this.toldB=false;this.tutor=L===1&&!arc;this.jam=0;
-  this.cam={x:CX-190,y:340};this.camTo={x:CX+20,y:400};this.clampCam();
+  this.cam={x:(CX-190)*Z,y:340*Z};this.camTo={x:(CX+20)*Z,y:400*Z};this.clampCam();
   this.time=this.t0=arc?Math.round(16+this.total*Math.max(1.3,1.96-L*.06)):0;this.lastS=-1;
   this.slots.forEach((s,i)=>{if(this.fill(s))s.tm=-.25-i*.14});
-  hud('Bin There','Level '+L,arc?this.clock():this.total+' left');
+  hud('Bin There','Level '+L+(this.big?' · Big':''),arc?this.clock():this.total+' left');
   dock([{id:'hint',label:'Find',icon:ICON.hint,n:this.hints,fn:()=>this.useHint(),aria:'Point out something a bin wants'},{id:'back',label:'Put back',icon:ICON.back,n:this.backs,fn:()=>this.putBack(),aria:'Put everything in the tray back in the room'}]);
   if(this.tutor)toast('Tap what the bins ask for · drag to look around');
   else if(!arc&&(L===4||L===22))toast('One more tray slot is locked from here on');
  },
  clock(){const s=Math.max(0,Math.ceil(this.time));return`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`},
- clampCam(){const c=this.cam;c.x=clamp(c.x,CX-350,CX+350);const k=Math.abs(c.x-CX)/350,mid=lerp(375,415,k),r=lerp(105,45,k);c.y=clamp(c.y,mid-r,mid+r)},
+ clampCam(){const c=this.cam,xr=A*Z-170;c.x=clamp(c.x,CX*Z-xr,CX*Z+xr);const k=Math.abs(c.x-CX*Z)/xr;c.y=clamp(c.y,lerp(270,420*Z-50,k),lerp(756*Z-276,420*Z+40,k))},
  /* next order whose kind is not already on show */
  /* work out which things are buried: mostly hidden under things drawn after them */
  cover(first){const L=this.items,n=L.length;
@@ -380,12 +385,12 @@ const Tidy={
    modal({title:'Tray jammed',text:`All ${this.cap} tray slots are full and no bin wants any of it. ${this.total-this.done} things were still out.`,btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}},
  win(){this.over=true;this.ptr=null;this.hint=null;sfx.win();this.fxS.confetti();this.endT=.9;
   if(this.arc){const pts=90+Math.round(110*clamp(this.time/this.t0,0,1));this.endFn=()=>AP.arcade.end(true,pts);return}
-  const u=this.trayUses,stars=u<=2+this.total*.08?3:u<=4+this.total*.16?2:1;store.set('tidyStars',Math.max(stars,store.get('tidyStars',0)));const n=this.total;this.level++;store.set('tidyLevel',this.level);
+  const u=this.trayUses,stars=u<=2+this.total*.08?3:u<=4+this.total*.16?2:1;const sk=this.big?'tidyStarsBig':'tidyStars';store.set(sk,Math.max(stars,store.get(sk,0)));const n=this.total;this.level++;store.set(this.lvKey,this.level);
   this.endFn=()=>modal({title:'Room tidy!',stars,text:`All ${n} things put away. ${u?u===1?'Only one took a detour through the tray.':u+' took a detour through the tray.':'Nothing needed the tray.'}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  draw(g){
   const c=this.cam,t=this.t,ox=Math.round((VX-c.x)*4)/4,oy=Math.round((VY-c.y)*4)/4;
   g.fillStyle=lin(g,0,VTOP,0,LH,'#7c86e0','#9a7fd6');g.fillRect(0,0,LW,LH);
-  g.drawImage(this.room,ox,oy,WW,WH);
+  g.drawImage(this.room,ox,oy,WW*Z,WH*Z);
   g.save();g.translate(ox,oy);
   const x0=-ox-30,x1=-ox+LW+30,y0=-oy+VTOP-30,y1=-oy+LH+30;
   g.fillStyle='rgba(50,25,30,.22)';for(const it of this.items)if(it.born>0&&it.x>x0&&it.x<x1&&it.y>y0&&it.y<y1)ell(g,it.x+2,it.y+6,15,7.5);
@@ -413,7 +418,7 @@ const Tidy={
  },
  art(g,t){
   const sc=.62,ox=-187,oy=-152;
-  if(!artBg){artBg=document.createElement('canvas');artBg.width=960;artBg.height=540;const a=artBg.getContext('2d');a.scale(3,3);a.fillStyle='#7c86e0';a.fillRect(0,0,320,180);a.drawImage(getRoom(0),ox,oy,WW*sc,WH*sc);
+  if(!artBg){artBg=document.createElement('canvas');artBg.width=960;artBg.height=540;const a=artBg.getContext('2d');a.scale(3,3);a.fillStyle='#7c86e0';a.fillRect(0,0,320,180);a.drawImage(getRoom(0,1),ox,oy,WW*sc,WH*sc);
    a.fillStyle='rgba(50,25,30,.22)';for(const[k,x,y]of ARTI)ell(a,ox+x*sc+1.5,oy+y*sc+4,11,5.5)}
   g.save();g.beginPath();g.rect(0,0,320,180);g.clip();g.drawImage(artBg,0,0,320,180);
   const per=1.5,n=Math.floor(t/per),u=clamp((t-n*per)/.9,0,1),who=n%3,kinds=['duck','sock','mug'];
@@ -424,5 +429,5 @@ const Tidy={
   g.restore();
  }
 };
-AP.register('tidy',Tidy,{title:'Bin There',blurb:'A bedroom buried in clutter. Tap whatever the three bins are asking for and drag to look around. Buried things stay put until you clear whatever is on top of them, and anything no bin wants waits in the tray; fill all seven slots and it jams.'});
+AP.register('tidy',Tidy,{big:true,title:'Bin There',blurb:'A bedroom buried in clutter. Tap whatever the three bins are asking for and drag to look around. Buried things stay put until you clear whatever is on top of them, and anything no bin wants waits in the tray; fill all seven slots and it jams.'});
 })();

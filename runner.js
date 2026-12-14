@@ -123,13 +123,13 @@ const SYM={'+':'+','-':'−','x':'×','/':'÷'};
 
 const Runner={
  bestLine(){const b=Math.round(store.get('runnerBest',0));return b?'Best flock '+b:''},
- begin(arc){this.arc=arc||null;this.level=arc?arc.level:store.get('runnerLevel',1);this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.key=AP.lvKey?AP.lvKey('runner'):'runnerLevel';this.level=arc?arc.level:store.get(this.key,1);this.setup()},
  setup(){
   const L=this.level,D=this.arc?Math.min(L+1,14):L,ti=(L-1)%THEMES.length;
   base();this.lv=L;this.th=THEMES[ti];this.S=themed(ti);
   Object.assign(this,{tm:0,dist:0,v:0,x:0,tx:0,state:'run',intro:1.2,endT:0,over:false,shake:0,tier:1,fireAcc:0,kl:false,kr:false,drag:null,steered:false,bump:0,sndT:0,puffT:0,R:0,why:'',clashT:0,lean:0,picks:[],gates:0,toll:0,arrived:0});
   this.speed=clamp(325+D*3.5,330,400);this.units=[];this.bul=[];this.fx=new FX();this.fxS=new FX();
-  this.gen(D);this.sync();
+  this.gen(D);for(const o of this.objs)o.z=o.za;this.fs=0;this.sync();
   hud('Peep Parade','','');
   if(L===1&&!this.arc)toast('Drag left and right to pick a gate');
  },
@@ -139,25 +139,26 @@ const Runner={
     hp (how often something stands between gates), tight (how close the two offers of a pair are), plus more gates,
     red pairs from 3, guarded gates from 4, divides from 5. */
  gen(D){
-  const O=this.objs=[],ev=[],pick=a=>a[rnd(0,a.length-1)];
+  let capEv=null;const O=this.objs=[],ev=[],pick=a=>a[rnd(0,a.length-1)];
   const m=.93*(1-Math.exp(-(D-1)/6)),hs=clamp(.55+.03*D,.55,1.15)+clamp((D-6)*.022,0,.31),hp=clamp(.24+.06*D,.3,.92),tight=clamp((D-3)/14,0,1),bfac=lerp(.8,BF,clamp((D-1)/4,0,1));
   let fenceNext=false,hi=this.count=D<3?5:rnd(4,8),wr=hi,z=1350,prev=null,pain=false,wLeft=D>=3?(D>=8?2:1):0;
-  const nG=this.arc?clamp(4+Math.floor(D/4),4,6):D<3?4:D<6?5:D<10?6:D<15?7:D<20?8:9;
+  /* Big board: a road about 2.4 times as long with a Crow Captain to get past at the halfway mark; gains per gate are trimmed so the flock ends up a similar size */
+  const big=!!this.big&&!this.arc,nS=this.arc?clamp(4+Math.floor(D/4),4,6):D<3?4:D<6?5:D<10?6:D<15?7:D<20?8:9,nG=big?Math.round(nS*2.6):nS,gn=big?.36:1,capAt=Math.floor(nG/2);this.cap=null;
   const opt=(op,v)=>({op,v,txt:SYM[op]+v,good:op==='+'||op==='x',flip:0});
   const ap=(o,c)=>o.op==='+'?c+o.v:o.op==='-'?c-o.v:o.op==='x'?c*o.v:Math.floor(c/o.v);
   const horde=(za,x,hw,n)=>{const cap=hw>100?44:24,mm=[];for(let i=0;i<Math.min(n,cap);i++)mm.push({dx:rand(-hw+13,hw-13),dz:rand(-55,55),ph:rand(0,TAU)});mm.sort((a,b)=>b.dz-a.dz);return{k:'horde',za,x,hw,n,n0:n,m:mm,shown:mm.length,hit:0}};
   const bale=(za,x,hp,has,bonus)=>({k:'bale',za,x,hw:46,n:hp,n0:hp,has:has||null,bonus:bonus||0,hit:0});
   const add=o=>{O.push(o);prev=o};
   for(let i=0;i<nG;i++){
-   const pre=hi,fenced=fenceNext,b=lerp(wr,hi,m),kinds=i===0&&D<3?['aa']:['am','am','aa'];
+   const pre=hi,fenced=fenceNext,b=lerp(wr,hi,m),kinds=i===0&&D<3?['aa']:big?['am','aa','aa','aa']:['am','am','aa'];
    if(i>0){if(D>=4&&hi>=6)kinds.push('mm');if(hi>=10&&!pain){if(D>=3)kinds.push('ss');if(D>=4)kinds.push('as');if(D>=5)kinds.push('sd');if(D>=9)kinds.push('ss','sd')}}
    let kd=pick(kinds),A,B,guard=false;if(hi>600&&(kd==='am'||kd==='mm'))kd='aa';
-   if(kd==='am'){const mu=hi>250||Math.random()<.6?2:3,gain=(mu-1)*hi;let a=nice(gain*pick([lerp(.45,.75,tight),lerp(.7,.88,tight),lerp(1.35,1.15,tight),lerp(1.8,1.3,tight)]));if(a===gain)a++;A=opt('+',a);B=opt('x',mu)}
-   else if(kd==='aa'){const a=nice(hi*rand(.5,1.1)+3);let c=nice(a*rand(lerp(.35,.7,tight),lerp(.75,.92,tight)));if(c>=a)c=a-1;A=opt('+',a);B=opt('+',c)}
+   if(kd==='am'){const mu=hi>250||(big&&hi>14)||Math.random()<.6?2:3,gain=(mu-1)*hi;let a=nice(gain*pick([lerp(.45,.75,tight),lerp(.7,.88,tight),lerp(1.35,1.15,tight),lerp(1.8,1.3,tight)]));if(a===gain)a++;A=opt('+',a);B=opt('x',mu)}
+   else if(kd==='aa'){const a=nice(hi*rand(.5,1.1)*gn+3);let c=nice(a*rand(lerp(.35,.7,tight),lerp(.75,.92,tight)));if(c>=a)c=a-1;A=opt('+',a);B=opt('+',c)}
    else if(kd==='mm'){A=opt('x',2);B=opt('x',3);guard=true}
    else if(kd==='ss'){const a=nice(hi*rand(.1,.2));let c=nice(hi*rand(lerp(.3,.22,tight),lerp(.5,.4,tight)));if(c<=a)c=a+1;A=opt('-',a);B=opt('-',c)}
    else if(kd==='sd'){const d=hi>=30&&Math.random()<.3?3:2,loss=hi-Math.floor(hi/d);let a=Math.min(hi-2,nice(loss*pick([lerp(.55,.75,tight),lerp(.75,.88,tight),lerp(1.3,1.15,tight)])));if(a===loss)a--;A=opt('-',Math.max(1,a));B=opt('/',d)}
-   else{A=opt('+',nice(hi*rand(.5,.9)));B=opt('-',nice(hi*rand(.1,.2)));guard=true}
+   else{A=opt('+',nice(hi*rand(.5,.9)*gn+1));B=opt('-',nice(hi*rand(.1,.2)));guard=true}
    pain=kd==='ss'||kd==='sd';
    const sw=Math.random()<.5,Lo=sw?B:A,Ro=sw?A:B,bs=ap(Lo,hi)>=ap(Ro,hi)?-1:1,best=bs<0?Lo:Ro,other=bs<0?Ro:Lo;let done=false;
    if(i>0){
@@ -181,7 +182,8 @@ const Runner={
     if(n>=2&&vo>2){const n2=Math.random()<.4?Math.max(1,nice(n*rand(.15,.45))):0,hd=(sd,v)=>{const h=horde(z+205,sd*75,70,v);h.still=true;add(h)};fenceNext=true;
      add({k:'fence',za:z,len:320,side:0});hd(bs,n);if(n2)hd(-bs,n2);ev.push({k:'trap',s:bs,n,n2});
      hi=Math.max(2,hi-Math.max(0,Math.ceil(n-kl)),Math.min(hi,vo)-Math.max(0,Math.ceil(n2-kl)))}}
-   z+=rnd(1000,1150)}
+   z+=rnd(1000,1150);
+   if(big&&i===capAt-1){const cn=Math.max(3,nice(lerp(wr,hi,Math.max(m,.55))*rand(.42,.56)));this.cap={k:'boss',mid:true,za:z,x:0,hw:RW,n:cn,n0:cn,hit:0};add(this.cap);ev.push(capEv={k:'full',n:cn});hi=Math.max(2,hi-cn);wr=Math.max(1,wr-cn);fenceNext=false;z+=1100}}
   /* size the King from every possible route: play out all left/right choices (with typical shooting) and put him
      at the q-th route from the bottom, so about 1-q of careless routes still win; never above what the best route can beat */
   const T=860/(this.speed+40)*.85,kill=(c,tr)=>TIER[tr]*(PECK+.1*c)*T;
@@ -196,12 +198,17 @@ const Runner={
     else if(e.k==='trap'){const v=((bits>>gi-1&1)?1:-1)===e.s?e.n:e.n2,cost=Math.max(0,Math.ceil(v-kill(pre,tr)*(bg?.3:.7)-kill(c,tr)*.15));if(cost>=c*.75)dead=true;else c-=cost;tb=v>0;continue}
     else if((R?1:-1)===e.s)hit(e.n);else{hit(e.n2);if(!dead)c+=e.bonus}}
    return dead?0:c+kill(c,tr)};
-  const st=[];this.bestBits=0;for(let i=0,bv=-1;i<1<<nG;i++){const v=route(i);st.push(v);if(v>bv){bv=v;this.bestBits=i}}st.sort((a,b)=>a-b);
-  const q=clamp(.98*(1-Math.exp(-(D-1)/2.7))-(this.arc?.08:0),0,.98),top=st[st.length-1],alive=st.filter(v=>v>0);
+  /* the Captain is sized from the flock the plain route really brings him: about half of it */
+  if(capEv){let pb=0;for(let j=0;j<capAt;j++)if(route(pb|1<<j,j+1)>route(pb,j+1))pb|=1<<j;const cc=route(pb,capAt);if(cc>0)capEv.n=this.cap.n=this.cap.n0=Math.max(3,nice(cc*rand(.58,.72)))}
+  const st=[];this.bestBits=0;
+  /* Small plays out every route; a Big road has too many, so it samples 700 of them */
+  for(let i=0,bv=-1,N=big?700:1<<nG;i<N;i++){const b=big?Math.floor(Math.random()*2**nG):i,v=route(b);st.push(v);if(v>bv){bv=v;this.bestBits=b}}st.sort((a,b)=>a-b);
+  const q=clamp(.98*(1-Math.exp(-(D-1)/2.7))-(this.arc?.08:0),0,.98),alive=st.filter(v=>v>0);let top=st[st.length-1];
   /* the plain route: at every pair take the side worth more on the spot (sum less fenced crows), no looking further ahead.
      The King is never set above what that route brings, so picking the better gate each time is always enough */
   let gb=0;for(let j=0;j<nG;j++)if(route(gb|1<<j,j+1)>route(gb,j+1))gb|=1<<j;const plain=route(gb);
-  if((!alive.length||!(plain>0))&&(this.tries=(this.tries||0)+1)<40)return this.gen(D); /* no route survives on paper: deal a new road */
+  if(big){let bb=gb,bv=plain;for(let p=0;p<2;p++)for(let j=0;j<nG;j++){const v=route(bb^1<<j);if(v>bv){bv=v;bb^=1<<j}}if(bv>=top){top=bv;this.bestBits=bb}}
+  if(((!alive.length&&!big)||!(plain>0))&&(this.tries=(this.tries||0)+1)<40)return this.gen(D); /* no route survives on paper: deal a new road */
   this.tries=0;
   const want=Math.max(alive[0]||1,st[Math.floor(q*(st.length-1))])*bfac,lv=clamp((D-1)/19,0,1),mid=clamp((D-6)/4,0,1)*clamp((16-D)/6,0,1),n=Math.max(2,Math.min(Math.floor(plain*lerp(.95,1.12,lv)),Math.floor(top*(lerp(.8,CAPHI,lv)+.16*mid)),nice(Math.max(want,D<3?0:top*(lerp(.35,FLHI,lv)+.36*mid)))));
   this.boss={k:'boss',za:z+150,x:0,hw:RW,n,n0:n,hit:0};O.push(this.boss);this.ref=hi;this.len=this.boss.za},
@@ -230,17 +237,18 @@ const Runner={
   if(o.k==='horde'){o.dead=true;this.fx.burst(x,y-14*s,['#3a3670','#6964b8','#fff'],16,180);sfx.park()}
   else if(o.k==='bale'){this.fx.burst(x,y-26*s,['#ffe693','#e6ad36','#fff6d0'],22,210);this.fx.puff(x,y-26*s,'rgba(255,240,180,.9)',6,60,9*s);sfx.park();
    if(o.has){o.k='pick';o.hw=52}else o.dead=true}
-  else{o.dead=true;for(let i=0;i<5;i++)this.fx.burst(x+rand(-50,50)*s,y-rand(20,120)*s,['#3a3670','#6964b8','#ffd23f','#fff'],16,280);this.fx.ring(x,y-70*s,90*s,'#fff');this.win()}},
+  else{o.dead=true;for(let i=0;i<5;i++)this.fx.burst(x+rand(-50,50)*s,y-rand(20,120)*s,['#3a3670','#6964b8','#ffd23f','#fff'],16,280);this.fx.ring(x,y-70*s,90*s,'#fff');
+   if(o.mid){if(this.state==='clash')this.state='run';this.shake=.3;sfx.size();this.fx.text(LW/2,300,'Captain down!','#fff3a6',30,1.3)}else this.win()}},
  win(){if(this.state==='won'||this.state==='lost')return;this.state='won';this.endT=1.6;this.shake=.35;sfx.win();this.fxS.confetti()},
  fail(why){if(this.state==='won'||this.state==='lost')return;this.state='lost';this.why=why;this.endT=1.1;this.shake=.45;this.count=0;this.sync();sfx.lose()},
  finish(win){const B=this.boss,menu={t:'Menu',f:()=>location.hash=''};
   if(win){const rem=Math.round(this.count),ref=Math.max(1,this.ref-B.n0*.75),stars=rem>=ref*.6?3:rem>=ref*.25?2:1;
    if(this.arc){AP.arcade.end(true,80+stars*40);return}
    if(rem>store.get('runnerBest',0))store.set('runnerBest',rem);
-   this.level++;store.set('runnerLevel',this.level);
+   this.level++;store.set(this.key||'runnerLevel',this.level);
    modal({title:'Crow King toppled!',stars,text:`${rem} ${rem===1?'peep':'peeps'} strutted past the finish.`+(this.picks.length?` ${this.picks.length} of ${this.gates} gate picks were the weaker side.`:' Every gate pick was the better one.'),btns:[{t:'Next level',p:1,f:()=>this.setup()},menu]})}
   else{if(this.arc){AP.arcade.end(false);return}
-   const txt={gate:'That gate took away more peeps than you had.',horde:'The crows out-numbered the flock. Peck them down from a distance, or steer around them.',bale:'The flock hit a hay bale it had not pecked through.',boss:`You reached the Crow King with ${this.arrived} against his ${this.kingAt}.`}[this.why];
+   const txt={gate:'That gate took away more peeps than you had.',horde:'The crows out-numbered the flock. Peck them down from a distance, or steer around them.',bale:'The flock hit a hay bale it had not pecked through.',boss:`You reached the Crow ${this.foe&&this.foe.mid?'Captain':'King'} with ${this.arrived} against his ${this.kingAt}.`}[this.why];
    const P=this.picks,worst=P.slice().sort((a,b)=>b.d-a.d)[0],toll=this.toll;
    const how=P.length?` ${P.length} of your ${this.gates} gate ${this.gates===1?'pick':'picks'} left you fewer peeps than the other side would have; the costliest was gate ${worst.i} (${worst.took} instead of ${worst.other}).`+(toll>0?` Crows and bales took ${toll} more.`:''):toll>0?` Every gate pick was the better one; crows and bales took ${toll} peeps, so peck them down sooner or steer around them.`:'';
    modal({title:'Flock scattered',text:txt+how,btns:[{t:'Retry level',p:1,f:()=>this.setup()},menu]})}},
@@ -267,7 +275,7 @@ const Runner={
     if(!o.locked&&(!o.after||o.after.z<-5)){o.locked=true;for(const q of[o.L,o.R])if(q.op==='/'&&this.count%q.v){const k=this.count-Math.floor(this.count/q.v);q.op='-';q.v=k;q.txt=SYM['-']+k;q.flip=1}}
     if(run&&!o.done&&o.z<=0){o.done=true;const q=this.x<0?o.L:o.R;q.gone=true;this.applyGate(q,o)}}
    else if(o.k==='fence'){}
-   else if(o.k==='boss'){if(o.z<1100&&o.z>0)tg.push(o);if(run&&o.z<=96+this.R*.5){this.state='clash';o.n=Math.ceil(o.n);this.arrived=this.count;this.kingAt=o.n;this.clashT=.2;this.bul.length=0}}
+   else if(o.k==='boss'){if(o.z<1100&&o.z>0)tg.push(o);if(run&&o.z<=96+this.R*.5){this.state='clash';this.foe=o;o.n=Math.ceil(o.n);this.arrived=this.count;this.kingAt=o.n;this.clashT=.2;this.bul.length=0}}
    else{if(o.k==='horde'&&run&&o.z<1700&&!o.still)o.za-=40*dt;
     if(o.k!=='pick'&&o.z<1100&&o.z>0)tg.push(o);
     if(run&&o.z<=front&&o.z>-34&&Math.abs(o.x-this.x)<o.hw+reach&&!(this.fs&&o.x*this.fs<0)){
@@ -290,7 +298,7 @@ const Runner={
    if(b.z>960)b.dead=true}
   this.bul=this.bul.filter(b=>!b.dead);
   /* showdown: both sides trade one for one until someone runs out */
-  if(this.state==='clash'){this.clashT-=dt;this.shake=.22;const B=this.boss;
+  if(this.state==='clash'){this.clashT-=dt;this.shake=.22;const B=this.foe||this.boss;
    while(this.clashT<=0&&this.state==='clash'){this.clashT+=.04;const k=Math.max(1,Math.ceil(Math.max(this.count,B.n)/40)),d=Math.min(k,this.count,B.n=Math.ceil(B.n));
     this.count-=d;B.n-=d;B.hit=1;this.bump=.6;sfx.tick();
     const[x,y,s]=pj(CAM,rand(-60,60),B.z-30);this.fx.burst(x,y-rand(10,70)*s,['#ffd93b','#3a3670','#fff'],3,190);this.sync();
@@ -316,10 +324,10 @@ const Runner={
    blit(g,B.bale,x,y,k*1.15);const px=27*s;if(px>6)label(g,String(Math.ceil(o.n)),x,y-30*s,px,'#fff','#7a4a10',Math.max(1.5,5*s))}
   else if(o.k==='pick'){const bob=Math.sin(tm*5)*4*s;g.fillStyle=`rgba(255,246,170,${.4+.25*Math.sin(tm*7)})`;ell(g,x,y-20*s+bob,30*s,26*s);g.strokeStyle='rgba(255,255,255,.8)';g.lineWidth=2*s;g.beginPath();g.ellipse(x,y,30*s,9*s,0,0,TAU);g.stroke();
    blit(g,o.has==='corn'?B.corn:B.egg,x,y-6*s+bob,s*1.5);if(o.has==='egg'&&s*24>6)label(g,'+'+o.bonus,x,y-66*s+bob,24*s,'#fff','#1470d8',Math.max(1.5,5*s))}
-  else{const wob=this.state==='clash'?Math.sin(tm*50)*4:Math.sin(tm*3)*2,k=s*(1+Math.max(0,o.hit)*.05);
+  else{const ks=o.mid?.62:1,wob=this.state==='clash'&&this.foe===o?Math.sin(tm*50)*4:Math.sin(tm*3)*2,k=s*ks*(1+Math.max(0,o.hit)*.05);
    g.save();g.translate(x+wob*s,y);g.rotate(Math.sin(tm*2.2)*.03);g.scale(k,k*(1+Math.sin(tm*4)*.02));g.drawImage(B.king.c,-95,-172,190,190);g.restore();
-   const px=38*s*(1+Math.max(0,o.hit)*.1);if(px>7){pill(g,String(Math.ceil(o.n)),x,y-182*s,px,'#e0263c');
-    const w=120*s,h=9*s,by=y-154*s;g.fillStyle='rgba(30,20,50,.5)';rr(g,x-w/2,by,w,h,h/2);g.fill();g.fillStyle='#ffd23f';rr(g,x-w/2,by,w*clamp(o.n/o.n0,0,1),h,h/2);g.fill()}}
+   const px=38*s*(1+Math.max(0,o.hit)*.1);if(px>7){pill(g,String(Math.ceil(o.n)),x,y-182*s*ks,px,'#e0263c');
+    const w=120*s*ks,h=9*s,by=y-154*s*ks-(o.mid?4*s:0);g.fillStyle='rgba(30,20,50,.5)';rr(g,x-w/2,by,w,h,h/2);g.fill();g.fillStyle='#ffd23f';rr(g,x-w/2,by,w*clamp(o.n/o.n0,0,1),h,h/2);g.fill()}}
   g.globalAlpha=1},
  draw(g){const c=CAM,th=this.th,tm=this.tm,O=this.objs;
   g.fillStyle=th.gB;g.fillRect(0,0,LW,LH);
@@ -337,6 +345,7 @@ const Runner={
   g.save();g.translate(x0+w+13,y+3);g.fillStyle='#2b1d3a';g.beginPath();g.moveTo(-9,7);g.lineTo(-10,-7);g.lineTo(-5,-2);g.lineTo(0,-9);g.lineTo(5,-2);g.lineTo(10,-7);g.lineTo(9,7);g.closePath();g.fill();
   g.fillStyle='#ffd23f';g.beginPath();g.moveTo(-7,5);g.lineTo(-7.6,-3.4);g.lineTo(-4.6,.4);g.lineTo(0,-6);g.lineTo(4.600,.4);g.lineTo(7.6,-3.4);g.lineTo(7,5);g.closePath();g.fill();g.restore();
   if(!this.boss.dead)pill(g,String(Math.ceil(this.boss.n)),x0+w+10,y+24,14,'#e0263c');
+  if(this.cap){const cx=x0+w*clamp(this.cap.za/(this.len-110),0,1);g.fillStyle='#2b1d3a';rr(g,cx-2.5,y-5,5,16,2.5);g.fill();g.fillStyle=this.cap.dead?'#9aa3b5':'#e0263c';rr(g,cx-1.2,y-3.6,2.4,13.2,1.2);g.fill()}
   if(!this.steered&&this.state==='run'&&this.level<=2&&!this.arc&&tm>.8){const hx=200+Math.sin(tm*2.6)*78,hy=706;
    g.strokeStyle='rgba(255,255,255,.75)';g.lineWidth=5;g.lineCap='round';g.beginPath();g.moveTo(112,hy);g.lineTo(288,hy);g.stroke();
    g.fillStyle='#fff';for(const sd of[-1,1]){g.beginPath();g.moveTo(200+sd*100,hy);g.lineTo(200+sd*86,hy-9);g.lineTo(200+sd*86,hy+9);g.closePath();g.fill()}
@@ -357,5 +366,5 @@ const Runner={
   U.sort((a,b)=>b[1]-a[1]);for(const[ux,uz,i]of U){const[x,y,s]=pj(c,fx+ux,uz);blit(g,B.chick[Math.floor(t*10+i)%2],x,y-Math.abs(Math.sin(t*13+i*1.7))*2.6*s,s*1.12)}
   const[lx,ly]=pj(c,fx,sp*Math.sqrt(cnt)*1.2+10);pill(g,String(cnt),lx,ly-26,13,'#2f3b66')}
 };
-AP.register('runner',Runner,{title:'Peep Parade',blurb:"Drag to steer a flock of chicks down the road. Each pair of gates does one sum to your flock, so read both and take the better one. The flock pecks at crows and hay bales ahead; whatever is left standing costs you that many. Reach the Crow King with more peeps than he has."});
+AP.register('runner',Runner,{big:true,title:'Peep Parade',blurb:"Drag to steer a flock of chicks down the road. Each pair of gates does one sum to your flock, so read both and take the better one. The flock pecks at crows and hay bales ahead; whatever is left standing costs you that many. Reach the Crow King with more peeps than he has."});
 })();

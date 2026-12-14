@@ -45,15 +45,16 @@ IT.bomb={r:10,p:0,up:28,haz:1,d(g){shadow(g,10);sph(g,10,-9,'#4a4352');g.fillSty
 /* ---- difficulty dials, all driven by the level number (arcade rounds use the same curve on a smaller room) ---- */
 const CAL=.8,PEN=4; /* CAL: measured ratio of a clean run at a human pace (about 60% stick) to estimate() */
 const SLT=[[1,5.6],[2,4.4],[3,2.4],[5,1.45],[10,1.34],[15,1.22],[20,1.1]],SL=L=>{for(let i=1;i<SLT.length;i++)if(L<=SLT[i][0]){const a=SLT[i-1],b=SLT[i];return lerp(a[1],b[1],(L-a[0])/(b[0]-a[0]))}return SLT[SLT.length-1][1]};
-const DIAL=(L,A)=>{const u=clamp((L-1)/19,0,1);return{
- WH:A?Math.min(1400+L*40,2000):Math.min(1500+L*75,3000),            /* room length */
- kinds:A?Math.min(2+Math.floor(L/5),3):L<3?2:L<7?3:L<13?4:5,          /* how many target tiles */
+const DIAL=(L,A,B)=>{const u=clamp((L-1)/19,0,1);return{
+ WW:B?1300:900,                                                      /* Big board: a wider and 1.7x longer room (about 2.5x the floor), same curve */
+ WH:A?Math.min(1400+L*40,2000):Math.round(Math.min(1500+L*75,3000)*(B?1.7:1)),            /* room length */
+ kinds:A?Math.min(2+Math.floor(L/5),3):(L<3?2:L<7?3:L<13?4:5)+(B?1:0),          /* how many target tiles */
  maxNeed:L<2?0:L<3?1:9,                                              /* biggest hole size a target may demand (L1-2: nothing that needs real growth) */
  forceBig:L>=3,                                                      /* from L3 one target is always a bear or cake */
  fS:lerp(.45,.85,u)*(A?.55:1),fM:lerp(.55,1,u)*(A?.55:1),fB:(L<6?.5:L<12?.75:1)*(A?.6:1), /* share of each kind you must collect: small / medium / big */
- bombs:L<4?0:A?Math.min(1+Math.floor(L/3),7):Math.min(Math.floor(4+(L-4)*1.4),28), /* hazards */
+ bombs:L<4?0:A?Math.min(1+Math.floor(L/3),7):Math.round(Math.min(Math.floor(4+(L-4)*1.4),28)*(B?2.4:1)), /* hazards */
  guard:clamp(.35+(L-4)*.03,0,.75),                                        /* share of bombs parked right beside a group */
- slack:SL(L)}};                                 /* clock = estimated clean-run time x slack */
+ slack:SL(L)*(B?1.05:1)}};                                 /* clock = estimated clean-run time x slack */
 const NAMES={marble:'marbles',gumdrop:'gumdrops',donut:'donuts',block:'toy blocks',can:'cans',gift:'gifts',ball:'beach balls',bear:'teddy bears',cake:'cakes'};
 for(const t in IT){const o=IT[t],pad=o.r+12;o.spr=sprite(pad*2,o.up+o.r*K+14,pad,o.up+3,o.d);NOSH=true;o.sprN=sprite(pad*2,o.up+o.r*K+14,pad,o.up+3,o.d);NOSH=false;o.mid=(o.up-o.r*K)/2;o.need=HR.findIndex(R=>o.r<R*.8)}
 
@@ -90,15 +91,15 @@ function rug(g,r){g.save();g.translate(r.x,r.y*K);
 
 const Hole={
  bestLine(){const s=store.get('holeStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level,20):store.get('holeLevel',1);this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lvKey=AP.lvKey?AP.lvKey('hole'):'holeLevel';this.level=arc?Math.min(arc.level,20):store.get(this.lvKey,1);this.setup()},
  setup(){
-  const L=this.level,D=DIAL(L,!!this.arc),WW=this.WW=900,WH=this.WH=D.WH;
+  const L=this.level,D=DIAL(L,!!this.arc,!!this.big),WW=this.WW=D.WW,WH=this.WH=D.WH;
   this.items=[];this.rugs=[];this.xp=0;this.over=false;this.shake=0;this.joy=null;this.keys={};this.banner=0;this.bannerTxt='';this.lastS=-1;
   this.t=0;this.combo=0;this.comboT=0;this.intro=1.8;this.arrows=[];this.arrT=0;this.deny=0;this.sizePulse=0;
   this.fx=new FX();this.fxS=new FX();
   const h=this.h={x:WW/2,y:WH-230,r:HR[0],size:0,vx:0,vy:0};this.cam={x:h.x,y:h.y,z:1};
   const add=(t,x,y,z=0,on=null)=>{const r=IT[t].r;if(x<EDGE+r+6||x>WW-EDGE-r-6||y<EDGE+r+30||y>WH-EDGE-r-14||Math.hypot(x-h.x,y-h.y)<95)return null;const it={t,x,y,hx:x,hy:y,z,on,r,f:0,vx:0,vy:0,vz:0,rot:0,vr:0,air:false,wobT:0,lt:-9};this.items.push(it);return it};
-  const n=Math.floor(WH/95),rc=[['#ff8fb5','#ffd0e0'],['#6fb7ff','#cfe6ff'],['#ffb347','#ffe2b3'],['#8fdc8a','#d6f5d2'],['#b08cf0','#e2d6fb']];
+  const n=Math.floor(WH/95*WW/900),rc=[['#ff8fb5','#ffd0e0'],['#6fb7ff','#cfe6ff'],['#ffb347','#ffe2b3'],['#8fdc8a','#d6f5d2'],['#b08cf0','#e2d6fb']];
   const boxes=[]; /* footprint of every group, so unrelated groups never share a spot */
   for(let i=0;i<n;i++)for(let tr=0;tr<16;tr++){
    const mark=this.items.length,y=150+(WH-330)*(i+Math.random())/n,x=rnd(160,WW-160),prog=1-y/WH;
@@ -126,7 +127,7 @@ const Hole={
    if(i%3===1){const c=rc[rnd(0,4)],round=Math.random()<.5;this.rugs.push({x,y,round,w:round?rnd(84,104):rnd(100,130),h:rnd(64,80),c1:c[0],c2:c[1]})}
    break;
   }
-  for(let i=0,tr=0;i<34&&tr<400;tr++){const x=rnd(90,WW-90),y=rnd(120,WH-120);if(boxes.some(b=>x>b[0]&&x<b[1]&&y>b[2]&&y<b[3]))continue;add(Math.random()<.5?'marble':'gumdrop',x,y);i++}
+  for(let i=0,tr=0,m=Math.round(34*WW/900*(this.big?1.7:1));i<m&&tr<1500;tr++){const x=rnd(90,WW-90),y=rnd(120,WH-120);if(boxes.some(b=>x>b[0]&&x<b[1]&&y>b[2]&&y<b[3]))continue;add(Math.random()<.5?'marble':'gumdrop',x,y);i++}
   const cnt={};this.items.forEach(it=>cnt[it.t]=(cnt[it.t]||0)+1);
   const present=shuffle(Object.keys(cnt)).filter(t=>IT[t].need<=D.maxNeed),Kn=Math.min(D.kinds,present.length),pick=present.slice(0,Kn);
   const big=present.filter(t=>IT[t].r>=30);
@@ -134,24 +135,27 @@ const Hole={
   pick.sort((a,b)=>IT[a].r-IT[b].r);
   this.goals=pick.map(t=>({t,n:Math.max(1,Math.ceil(cnt[t]*(IT[t].r<10?D.fS:IT[t].r<30?D.fM:D.fB))),pop:0}));
   /* bombs: loose on the floor at first, later parked beside the groups you need */
-  for(let i=0,tr=0;i<D.bombs&&tr<600;tr++){let x,y;
+  for(let i=0,tr=0,bl=[];i<D.bombs&&tr<1500;tr++){let x,y;
    if(boxes.length&&Math.random()<D.guard){const b=boxes[rnd(0,boxes.length-1)],e=rnd(0,3);x=e<2?rand(b[0],b[1]):e===2?b[0]-6:b[1]+6;y=e>1?rand(b[2],b[3]):e?b[3]+6:b[2]-6}
    else{x=rnd(100,WW-100);y=rnd(130,WH-130)}
-   if(Math.hypot(x-h.x,y-h.y)<170||boxes.some(b=>x>b[0]&&x<b[1]&&y>b[2]&&y<b[3])||this.items.some(it=>it.haz&&Math.hypot(it.x-x,it.y-y)<70))continue;
-   const b=add('bomb',x,y);if(b){b.haz=1;i++}}
+   if(Math.hypot(x-h.x,y-h.y)<170||boxes.some(b=>x>b[0]&&x<b[1]&&y>b[2]&&y<b[3])||bl.some(it=>Math.hypot(it.x-x,it.y-y)<70))continue;
+   const b=add('bomb',x,y);if(b){b.haz=1;bl.push(b);i++}}
   const est=this.estimate();this.t0=this.time=Math.max(15,Math.ceil(est*CAL*D.slack+3));this.spare=clamp(1-est*CAL/this.t0,.05,1); /* share of the clock a clean run leaves over */
-  hud('Gobble Hole','Level '+L,this.clock());dock(null);
+  hud('Gobble Hole',(this.big?'Big · ':'')+'Level '+L,this.clock());dock(null);
   if(L===1&&!this.arc)toast('Drag anywhere to steer the hole');
   if(L===4&&!this.arc)toast('Bombs cost '+PEN+' seconds: steer around them');
  },
  /* seconds a tidy run needs: nearest needed piece first, growing on whatever fits when the rest is still too big. Sets the clock, and drops any target that can never be reached. */
- estimate(){const h=this.h,need={};this.goals.forEach(o=>need[o.t]=o.n);const its=this.items.filter(it=>!it.haz),used=new Uint8Array(its.length);
-  let x=h.x,y=h.y,xp=0,size=0,T=0,left=this.goals.reduce((a,o)=>a+o.n,0);
-  for(let guard=0;left>0&&guard<3000;guard++){const lim=HR[size]*.8;let b=-1,bd=1e18,want=false;
-   for(let i=0;i<its.length;i++){if(used[i])continue;const it=its[i];if(it.r>=lim)continue;const w=need[it.t]>0;if(want&&!w)continue;const dx=it.x-x,dy=(it.y-y)*K,d=dx*dx+dy*dy;if((w&&!want)||d<bd){bd=d;b=i;want=w}}
-   if(b<0)break;const it=its[b];used[b]=1;T+=Math.sqrt(bd)/(215+size*16)+.05;x=it.x;y=it.y;xp+=IT[it.t].p;if(need[it.t]>0){need[it.t]--;left--}
+ estimate(){const h=this.h,kinds=Object.keys(IT),need=new Int32Array(kinds.length);this.goals.forEach(o=>need[kinds.indexOf(o.t)]=o.n);
+  const its=this.items.filter(it=>!it.haz);let n=its.length;const X=new Float64Array(n),Y=new Float64Array(n),Rr=new Float64Array(n),Ty=new Int32Array(n),P=kinds.map(k=>IT[k].p);
+  for(let i=0;i<n;i++){const it=its[i];X[i]=it.x;Y[i]=it.y*K;Rr[i]=it.r;Ty[i]=kinds.indexOf(it.t)}
+  let x=h.x,y=h.y*K,xp=0,size=0,T=0,left=this.goals.reduce((a,o)=>a+o.n,0);
+  while(left>0&&n>0){const lim=HR[size]*.8;let b=-1,bd=1e18,want=false;
+   for(let i=0;i<n;i++){if(Rr[i]>=lim)continue;const w=need[Ty[i]]>0;if(want&&!w)continue;const dx=X[i]-x,dy=Y[i]-y,d=dx*dx+dy*dy;if((w&&!want)||d<bd){bd=d;b=i;want=w}}
+   if(b<0)break;const ty=Ty[b];T+=Math.sqrt(bd)/(215+size*16)+.05;x=X[b];y=Y[b];xp+=P[ty];if(need[ty]>0){need[ty]--;left--}
+   n--;X[b]=X[n];Y[b]=Y[n];Rr[b]=Rr[n];Ty[b]=Ty[n];
    while(size<HR.length-1&&xp>=HX[size+1])size++}
-  if(left>0){const ok=this.goals.filter(o=>need[o.t]<=0);if(ok.length)this.goals=ok}
+  if(left>0){const ok=this.goals.filter(o=>need[kinds.indexOf(o.t)]<=0);if(ok.length)this.goals=ok}
   return T},
  clock(){const s=Math.max(0,Math.ceil(this.time));return`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`},
  key(k,on){const m={ArrowLeft:'l',a:'l',A:'l',ArrowRight:'r',d:'r',D:'r',ArrowUp:'u',w:'u',W:'u',ArrowDown:'d',s:'d',S:'d'}[k];if(!m)return false;this.keys[m]=on;return true},
@@ -226,7 +230,7 @@ const Hole={
   modal({title:"Time's up",text:'Still out there: '+left+'.',btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  win(){this.over=true;this.joy=null;if(this.arc){sfx.win();this.fxS.confetti();AP.arcade.end(true,80+Math.ceil(this.time)*2);return}
   const fr=this.time/this.t0,m=this.spare,stars=fr>m*.5?3:fr>m*.2?2:1; /* stars scale with how much spare time the level allowed */
-  store.set('holeStars',Math.max(stars,store.get('holeStars',0)));this.level++;store.set('holeLevel',this.level);sfx.win();this.fxS.confetti();
+  store.set('holeStars',Math.max(stars,store.get('holeStars',0)));this.level++;store.set(this.lvKey||'holeLevel',this.level);sfx.win();this.fxS.confetti();
   modal({title:'Floor cleared!',stars,text:`Finished with ${Math.ceil(this.time)} seconds to spare, at size ${this.h.size+1}.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  draw(g){
   const h=this.h,c=this.cam,z=c.z,t=this.t,WW=this.WW,WH=this.WH;
@@ -295,5 +299,5 @@ const Hole={
   g.restore();
  }
 };
-AP.register('hole',Hole,{title:'Gobble Hole',blurb:'Drag anywhere to steer a hole around the room (arrow keys work too). Swallow anything that fits, grow bigger, and clear the target list before the clock hits zero.'});
+AP.register('hole',Hole,{title:'Gobble Hole',blurb:'Drag anywhere to steer a hole around the room (arrow keys work too). Swallow anything that fits, grow bigger, and clear the target list before the clock hits zero.',big:true});
 })();

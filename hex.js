@@ -8,23 +8,32 @@
    - Take the front cell A, top colour c. Its matches are neighbours (not frozen) with c on top.
    - The receiver is the stack with the longest top run of c among A and its matches. Ties go to A (the stack that
      just changed), then to the first neighbour in the fixed order E, NE, N, W, SW, S (axial directions).
-   - If A receives, its first matching neighbour hands A its whole top run; otherwise A hands its run to the receiver.
-     Tiles hop one at a time, top tile first, so the run lands upside down (it matters only for the rings).
-   - The receiver goes to the front of the queue, the giver to the back. A top run of 10 or more bursts and is
+   - Combo: every other stack in that group (A and all its matches) hands the receiver its whole top run, A first,
+     then the neighbours in that same order. Tiles hop one at a time, top tile first, so a run lands upside down
+     (it matters only for the rings).
+   - The receiver goes to the front of the queue, the givers that still hold tiles to the back. A top run of 10 or more bursts and is
      collected; a burst thaws frozen neighbours and can open padlocked cells.
    - Repeat until the front cell has no match and the queue is empty. Every hop joins two runs into one, so it ends.
    Win: every board tile burst (the goal). Loss: no offered stack fits any open cell (board full) once everything has resolved. */
 (()=>{
 const{LW,LH,TAU,rand,clamp,lerp,smooth,store,shade,rr,dot,ell,label,sprite,blit,sfx,FX,modal,closeModal,hud,setSub,setPill,dock,dockSet}=AP;
 const PAL=[null,'#ff4d5e','#3d8bff','#34cf74','#ffc531','#a66cff','#ff8a3d','#20c6d8','#ff6fb5'];
-const BURST=10,R=44,K=.6,TH=5.4,TR=R*.84,HV=.866,CX=200,CY=402,LIFT=62,TRAY_Y=648,TRAY_X=[82,200,318];
+const BURST=10,K=.6,HV=.866,CX=200,LIFT=62,TRAY_Y=648,TRAY_X=[82,200,318];
+let R,TR,TH,CY;
 
-/* ---- board: 19 cells, radius 2, flat-top hexes, sorted back to front (that is also the draw order) ---- */
-const CELLS=[];for(let q=-2;q<=2;q++)for(let r=-2;r<=2;r++){if(Math.abs(q+r)>2)continue;CELLS.push({q,r,x:CX+1.5*R*q,y:CY+Math.sqrt(3)*R*K*(r+q/2)})}
-CELLS.sort((a,b)=>a.y-b.y||a.x-b.x);CELLS.forEach((c,i)=>c.i=i);
+/* ---- board: flat-top hexes sorted back to front (that is also the draw order).
+   Small: 19 cells (radius 2), R 44. Big: 37 cells (radius 3), R 35, so the whole honeycomb still fits the 400 px width
+   (11R = 385) with no panning; a cell stays about 70 px wide and 36 px tall on screen. Arcade is always Small. ---- */
 const DIRS=[[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
-const NB=CELLS.map(c=>{const o=[];for(const[dq,dr]of DIRS){const n=CELLS.find(d=>d.q===c.q+dq&&d.r===c.r+dr);if(n)o.push(n.i)}return o});
-const N=CELLS.length,MID=CELLS.findIndex(c=>!c.q&&!c.r);
+let CELLS,NB,N,MID,BIGG=null,SPR=null,BG=null;const GEOS=[];
+function mkGeo(big){const rad=big?3:2,R=big?35:44,CY=big?410:402,C=[];
+ for(let q=-rad;q<=rad;q++)for(let r=-rad;r<=rad;r++){if(Math.abs(q+r)>rad)continue;C.push({q,r,x:CX+1.5*R*q,y:CY+Math.sqrt(3)*R*K*(r+q/2)})}
+ C.sort((a,b)=>a.y-b.y||a.x-b.x);C.forEach((c,i)=>c.i=i);
+ const nb=C.map(c=>{const o=[];for(const[dq,dr]of DIRS){const n=C.find(d=>d.q===c.q+dq&&d.r===c.r+dr);if(n)o.push(n.i)}return o});
+ return{R,TR:R*.84,TH:5.4*R/44,CY,CELLS:C,NB:nb,N:C.length,MID:C.findIndex(c=>!c.q&&!c.r),SPR:null,BG:null}}
+function setGeo(big){big=!!big;if(BIGG===big)return;if(BIGG!==null){const o=GEOS[+BIGG];o.SPR=SPR;o.BG=BG}
+ const g=GEOS[+big]||(GEOS[+big]=mkGeo(big));BIGG=big;({R,TR,TH,CY,CELLS,NB,N,MID,SPR,BG}=g)}
+setGeo(false);
 
 /* ================= rules ================= */
 const top=s=>s[s.length-1]&15;
@@ -38,18 +47,20 @@ function anyFit(lv,st,tray){for(const s of tray)if(s&&fits(lv,st,s))return true;
 function resolve(lv,st,start,ev){const Q=start.slice();let guard=0;
  while(Q.length&&guard++<4000){const a=Q[0],s=st.B[a];
   if(!s.length||st.fz[a]){Q.shift();continue}
-  const c=top(s);let best=a,br=run(s),first=-1;
-  for(const n of NB[a]){const t=st.B[n];if(!t.length||st.fz[n]||top(t)!==c)continue;if(first<0)first=n;const r=run(t);if(r>br){br=r;best=n}}
-  if(first<0){Q.shift();continue}
-  const from=best===a?first:a,to=best,F=st.B[from],k=run(F);
-  st.B[to]=st.B[to].concat(F.slice(F.length-k).reverse());st.B[from]=F.slice(0,F.length-k);
-  ev&&ev.push({k:'mv',a:from,b:to,c,n:k});
+  const c=top(s);let best=a,br=run(s);const M=[];
+  for(const n of NB[a]){const t=st.B[n];if(!t.length||st.fz[n]||top(t)!==c)continue;M.push(n);const r=run(t);if(r>br){br=r;best=n}}
+  if(!M.length){Q.shift();continue}
+  /* combo: every matching stack in the group (A and all its matches) pours its top run into the receiver, A first */
+  const to=best,giv=[a,...M].filter(g=>g!==to);
+  for(const from of giv){const F=st.B[from],k=run(F);
+   st.B[to]=st.B[to].concat(F.slice(F.length-k).reverse());st.B[from]=F.slice(0,F.length-k);
+   ev&&ev.push({k:'mv',a:from,b:to,c,n:k})}
   Q.shift();
   const T=st.B[to],r=run(T);
   if(r>=BURST){let o=0;for(let j=T.length-r;j<T.length;j++)if(T[j]&16)o++;st.B[to]=T.slice(0,T.length-r);st.got+=o;st.all+=r;ev&&ev.push({k:'burst',a:to,c,n:r,o});
    for(const n of NB[to])if(st.fz[n]){st.fz[n]=0;ev&&ev.push({k:'thaw',a:n});Q.push(n)}
    unlock(lv,st,ev)}
-  Q.unshift(to);if(st.B[from].length)Q.push(from)}
+  Q.unshift(to);for(const g of giv)if(st.B[g].length&&!Q.includes(g))Q.push(g)}
  return ev}
 function unlock(lv,st,ev){for(let i=0;i<N;i++)if(st.lk[i]&&st.got>=lv.need[i]){st.lk[i]=0;ev&&ev.push({k:'unlock',a:i})}}
 /* Hammer: the stack is gone, and its board tiles count as cleared */
@@ -67,34 +78,28 @@ function place(lv,st,i,s){st.B[i]=s.slice();return resolve(lv,st,[i],[])}
    colours L4, three-colour stacks L5, padlocks L6, pads L10, frozen stacks L14. From L20 on the dials stay put. */
 const TAB=[
 /*  nc  p2   p3  s1 fill bh bp2 bp3 rk lk pad fz */
-[3, 0, 0, 4, 7, 4, 0, 0, 0, 0, 0, 0],
- [4, .35, 0, 4, 8, 4, 0, 0, 0, 0, 0, 0],
- [4, .45, 0, 4, 8, 5, .15, 0, 4, 0, 0, 0],
- [5, .45, 0, 4, 8, 5, .4, 0, 3, 0, 0, 0],
- [5, .45, .1, 4, 7, 5, .3, 0, 2, 0, 0, 0],
- [5, .5, .12, 5, 7, 5, .4, 0, 3, 1, 0, 0],
- [5, .5, .12, 5, 7, 5, .45, .05, 3, 1, 0, 0],
- [5, .55, .15, 5, 8, 5, .4, .05, 2, 1, 0, 0],
- [5, .55, .15, 5, 7, 5, .5, .1, 2, 1, 0, 0],
- [5, .55, .15, 5, 6, 5, .5, .1, 2, 1, 1, 0],
- [5, .55, .15, 5, 7, 5, .5, .1, 2, 1, 1, 0],
- [5, .55, .15, 5, 7, 5, .5, .1, 1, 1, 1, 0],
- [6, .5, .12, 5, 6, 5, .5, .1, 1, 1, 1, 0],
- [5, .55, .15, 5, 6, 5, .5, .15, 1, 1, 1, 1],
- [5, .58, .17, 5, 6, 6, .5, .15, 1, 1, 1, 1],
- [6, .5, .12, 5, 6, 5, .5, .1, 1, 1, 1, 1],
- [6, .5, .12, 5, 7, 5, .5, .15, 1, 1, 1, 1],
- [6, .5, .12, 5, 6, 5, .5, .1, 1, 1, 1, 1],
- [6, .52, .13, 5, 6, 6, .5, .15, 1, 1, 1, 1],
- [6, .52, .13, 5, 6, 6, .55, .15, 1, 1, 1, 1]];
-function cfgOf(L){const r=TAB[clamp(L,1,20)-1];return{nc:r[0],p2:r[1],p3:r[2],s1:r[3],fill:r[4],bh:r[5],bp2:r[6],bp3:r[7],rocks:r[8],locks:r[9],pads:r[10],frz:r[11],boost:1}}
+[3,0,0,4,7,4,0,0,0,0,0,0],[4,.35,0,4,8,4,0,0,0,0,0,0],[4,.5,0,4,9,5,.15,0,5,0,0,0],[5,.45,0,4,8,5,.4,0,3,0,0,0],
+[5,.45,.1,4,8,5,.35,0,3,0,0,0],[5,.5,.12,5,8,5,.4,0,3,1,0,0],[5,.5,.12,5,9,5,.45,.05,3,1,0,0],[6,.55,.15,5,8,5,.4,.05,2,1,0,0],
+[6,.55,.15,5,7,5,.45,.1,2,1,0,0],[6,.55,.15,5,7,5,.45,.05,1,1,1,0],[6,.55,.15,5,7,5,.5,.1,1,1,1,0],[6,.55,.15,5,7,5,.5,.1,1,1,1,0],
+[6,.55,.15,5,7,5,.5,.1,1,1,1,0],[6,.55,.15,5,6,5,.5,.15,1,1,1,1],[6,.58,.17,5,7,5,.5,.15,1,1,1,1],[6,.55,.15,5,7,5,.5,.1,1,1,1,1],
+[6,.55,.15,5,7,6,.5,.15,1,1,1,1],[6,.55,.15,5,8,6,.5,.15,1,1,1,1],[6,.55,.15,5,7,5,.5,.15,2,1,1,1],[6,.55,.15,5,8,6,.55,.15,2,1,1,1]];
+/* Big board (37 cells): about twice the board tiles, more rocks, two padlocks / pads / frozen stacks, and 7 colours from L9,
+   so a level runs 2-3x the moves of the same Small level on the same curve. */
+const TABB=[
+[3,0,0,4,16,4,0,0,0,0,0,0],[4,.35,0,4,17,4,0,0,0,0,0,0],[5,.5,0,4,18,5,.25,0,7,0,0,0],[5,.5,.05,4,18,5,.4,0,7,0,0,0],
+[5,.5,.12,4,18,5,.4,0,7,0,0,0],[5,.5,.12,5,18,5,.45,0,7,2,0,0],[6,.5,.12,5,18,5,.45,.05,6,2,0,0],[6,.55,.15,5,18,5,.4,.05,6,2,0,0],
+[7,.55,.15,5,16,5,.45,.05,4,2,0,0],[7,.55,.15,5,16,5,.5,.1,4,2,2,0],[7,.55,.15,5,17,5,.5,.1,4,2,2,0],[7,.55,.15,5,17,6,.5,.1,4,2,2,0],
+[7,.55,.15,5,18,6,.5,.1,4,2,2,0],[7,.55,.15,5,15,5,.5,.15,4,2,2,2],[7,.55,.15,5,16,5,.5,.15,4,2,2,2],[7,.55,.15,5,16,6,.5,.1,4,2,2,2],
+[7,.55,.15,5,16,6,.5,.15,4,2,2,2],[7,.55,.15,5,17,6,.5,.15,4,2,2,2],[7,.55,.15,5,17,6,.5,.15,5,2,2,2],[7,.55,.15,5,17,6,.55,.15,5,2,2,2]];
+const SEEDSB=[0,1001,2001,3002,4011,5013,6007,7007,8004,9003,10004,11008,12012,13009,14005,15004,16006,17001,18013,19003,20011,21007,22001,23007,24011,25003,26008,27008,28016,29011,30003];
+function cfgOf(L,big){const r=(big?TABB:TAB)[clamp(L,1,20)-1];return{nc:r[0],p2:r[1],p3:r[2],s1:r[3],fill:r[4],bh:r[5],bp2:r[6],bp3:r[7],rocks:r[8],locks:r[9],pads:r[10],frz:r[11],boost:1}}
 /* arcade rounds: a smaller board to clear so a round stays under a minute and round 1 can still be lost */
 function arcCfg(round){const L=clamp(3+Math.round((round-1)*1.35),3,15),c=cfgOf(L);c.fill=Math.min(c.fill,5+Math.floor(round/3));c.bh=Math.min(c.bh,4+Math.floor(round/4));c.rocks=Math.max(c.rocks,round<4?4:3);c.locks=0;c.lvl=L;return c}
 
 function mkStack(Rg,c,cols){const n=2+Math.floor(Rg()*(c.s1-1)),u=Rg();let bands=u<c.p3?3:u<c.p3+c.p2?2:1;bands=Math.min(bands,n);
  const cut=[];for(let b=1;b<bands;b++){let x;do{x=1+Math.floor(Rg()*(n-1))}while(cut.includes(x));cut.push(x)}cut.sort((a,b)=>a-b);
  const s=[];let prev=0,k=0;for(let b=0;b<bands;b++){let col;do{col=cols[Math.floor(Rg()*cols.length)]}while(col===prev);prev=col;const end=b<bands-1?cut[b]:n;for(;k<end;k++)s.push(col)}return s}
-function build(L,seed,c){c=c||cfgOf(L);const Rg=rng((seed*2654435761+L*977+13)>>>0);
+function build(L,seed,c){c=c||cfgOf(L,BIGG);const Rg=rng((seed*2654435761+L*977+13)>>>0);
  const sh=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Rg()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
  const cols=sh([1,2,3,4,5,6,7,8]).slice(0,c.nc);
  const kind=new Array(N).fill(0),padC=new Array(N).fill(0),need=new Array(N).fill(0),lk=new Array(N).fill(0),fz=new Array(N).fill(0),B=CELLS.map(()=>[]);
@@ -116,9 +121,10 @@ function build(L,seed,c){c=c||cfgOf(L);const Rg=rng((seed*2654435761+L*977+13)>>
  return{L,seed,cols,kind,padC,need,goal,boost:c.boost,seq,alt,st:{B,fz,lk,got:0,all:0}}}
 
 /* baked seeds: picked offline (see the notes) so each level's win rates sit on the curve and a lookahead player wins it */
-const SEEDS=[0,1001,2001,3002,4015,5013,6013,7001,8015,9011,10013,11007,12002,13016,14014,15014,16012,17013,18013,19013,20003,21015,22010,23010,24015,25013,26011,27007,28007,29010,30004];
-const ARC=[[1015,1010,1001],[2016,2009,2002],[3008,3013,3009],[4003,4007,4009],[5001,5014,5007],[6014,6001,6004],[7010,7014,7004],[8016,8006,8014],[9004,9003,9007],[10010,10011,10012]];
-function seedFor(L){return L<=30?SEEDS[L]:SEEDS[21+((L-31)%10)]}
+const SEEDS=[0,1001,2001,3014,4002,5010,6009,7012,8012,9014,10015,11007,12010,13004,14010,15002,16009,17008,18012,19006,20007,21001,22002,23012,24008,25014,26003,27006,28004,29003,30009];
+const ARC=[[1013,1015,1016],[2011,2009,2013],[3003,3002,3011],[4012,4014,4010],[5015,5001,5011],[6014,6004,6013],[7015,7014,7003],[8003,8008,8010],[9010,9004,9009],[10001,10002,10004]];
+function seedFor(L){const S=BIGG?SEEDSB:SEEDS;return L<=30?S[L]:S[21+((L-31)%10)]}
+const lvK=()=>AP.lvKey?AP.lvKey('hex'):'hexLevel',starK=()=>BIGG?'hexStarsBig':'hexStars';
 
 /* ================= sound: own little synth, respects the shell's mute switch ================= */
 let AC=null;
@@ -158,7 +164,6 @@ function tileArt(g,col,gold){const P=[0,1,2,3].map(a=>hexPt(TR,K,a));
   band(TH*.55,3.2,'rgba(40,20,10,.75)');band(TH*.5,1.9,'#fff4cf');
   hexPath(g,0,0,TR*.74,K);g.strokeStyle='rgba(40,20,10,.55)';g.lineWidth=3.4;g.stroke();hexPath(g,0,0,TR*.74,K);g.strokeStyle='#fff4cf';g.lineWidth=1.9;g.stroke()}
  g.strokeStyle='rgba(255,255,255,.65)';g.lineWidth=1.4;g.lineCap='round';g.beginPath();const a=hexPt(TR*.8,K,3.3),b=hexPt(TR*.8,K,4.4);g.moveTo(a[0],a[1]);g.lineTo(b[0],b[1]);g.stroke()}
-let SPR=null;
 function spr(){if(SPR)return SPR;SPR={};const hh=TR*HV*K;for(let c=1;c<PAL.length;c++){SPR[c]=sprite(2*TR+6,2*hh+TH+7,TR+3,hh+3,g=>tileArt(g,PAL[c]),3);SPR[c|16]=sprite(2*TR+6,2*hh+TH+7,TR+3,hh+3,g=>tileArt(g,PAL[c],1),3)}
  SPR.rock=sprite(2*TR+6,2*TR*HV*K+30,TR+3,TR*HV*K+20,g=>rockArt(g),3);return SPR}
 function rockArt(g){const h=15,P=[];for(let a=0;a<6;a++){const r=TR*(.84+((a*37)%5)*.025);P.push([Math.cos(a*Math.PI/3+.12)*r,Math.sin(a*Math.PI/3+.12)*r*K])}
@@ -205,7 +210,6 @@ function boardArt(g,cells,r,k,th,sc){
  for(const c of cells){const P=[0,1,2,3].map(a=>hexPt(r*1.04,k,a));const col=['#7a4b2a','#653d22','#52311b'];for(let f=0;f<3;f++){g.beginPath();g.moveTo(c.x+P[f][0],c.y+P[f][1]);g.lineTo(c.x+P[f+1][0],c.y+P[f+1][1]);g.lineTo(c.x+P[f+1][0],c.y+P[f+1][1]+th);g.lineTo(c.x+P[f][0],c.y+P[f][1]+th);g.closePath();g.fillStyle=col[f];g.fill()}}
  for(const c of cells){hexPath(g,c.x,c.y,r*1.04,k);g.fillStyle='#9a6638';g.fill();hexPath(g,c.x,c.y-1,r*.98,k);g.strokeStyle='#d39a5c';g.lineWidth=2*sc;g.stroke()}
  for(const c of cells){hexPath(g,c.x,c.y+1.5*sc,r*.86,k);g.fillStyle='#3d2414';g.fill();hexPath(g,c.x,c.y+2.5*sc,r*.84,k);const gr=g.createLinearGradient(0,c.y-r*k,0,c.y+r*k);gr.addColorStop(0,'#3a2213');gr.addColorStop(1,'#5c3a21');g.fillStyle=gr;g.fill()}}
-let BG=null;
 function bg(){return BG||(BG=sprite(LW,LH,0,0,g=>{honeyBg(g,LW,LH);
  /* lights */
  for(const[x,y,r,a]of[[70,180,90,.06],[330,260,100,.05],[200,420,170,.05],[90,640,90,.04]]){const q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,`rgba(255,210,120,${a*2})`);q.addColorStop(1,'rgba(255,210,120,0)');g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}
@@ -228,13 +232,13 @@ const TIPS={1:['Clear the ringed tiles off the board.','Drop next to a matching 
  14:['Frozen stacks wake up when a','burst happens right next to them']};
 
 const Game={
- _:{resolve,smash,build,cfgOf,arcCfg,valid,fits,anyFit,place,cloneSt,run,top,NB,CELLS,N,SEEDS,ARC,seedFor,BURST},
- bestLine(){const m=store.get('hexStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
- begin(arc){this.arc=arc||null;
+ _:{resolve,smash,build,cfgOf,arcCfg,valid,fits,anyFit,place,cloneSt,run,top,setGeo,get NB(){return NB},get CELLS(){return CELLS},get N(){return N},get big(){return BIGG},SEEDS,get SEEDSB(){return SEEDSB},ARC,seedFor,BURST,TABB},
+ bestLine(){const m=store.get(AP.big&&AP.big()?'hexStarsBig':'hexStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());setGeo(this.big);
   if(arc){const r=arc.round||1,list=ARC[Math.min(r,ARC.length)-1];this.cfg=arcCfg(r);this.level=this.cfg.lvl;this.seed=list[Math.floor(Math.random()*list.length)]}
-  else{this.cfg=null;this.level=store.get('hexLevel',1);this.seed=seedFor(this.level)}
+  else{this.cfg=null;this.level=store.get(lvK(),1);this.seed=seedFor(this.level)}
   this.setup()},
- setup(){this.lvNow=this.level;const lv=build(Math.min(this.level,20),this.seed,this.cfg?Object.assign({},this.cfg):null);this.lv=lv;
+ setup(){setGeo(this.big);this.lvNow=this.level;const lv=build(Math.min(this.level,20),this.seed,this.cfg?Object.assign({},this.cfg):null);this.lv=lv;
   this.st=cloneSt(lv.st);this.D=lv.st.B.map(s=>s.slice());this.dfz=lv.st.fz.slice();this.dlk=lv.st.lk.slice();this.dlkA=new Array(N).fill(0);
   this.tray=lv.seq.slice(0,3).map(s=>s.slice());this.si=3;this.ai=0;this.trayAp=[-.0,-.12,-.24];
   Object.assign(this,{tm:0,ev:[],cur:null,fl:[],bf:[],inTo:new Array(N).fill(0),sq:new Array(N).fill(0),sv:new Array(N).fill(0),chain:0,tick:0,bursts:0,
@@ -252,7 +256,7 @@ const Game={
  pickCell(p){for(let i=N-1;i>=0;i--){const c=CELLS[i],n=this.D[i].length;if(!n)continue;const ty=stackTop(i,n);if(Math.abs(p.x-c.x)<TR*.95&&p.y>ty-TR*K&&p.y<c.y+TR*K+TH)return i}return this.cellAt(p.x,p.y,.95)},
  trayAt(p){if(p.y<TRAY_Y-90||p.y>TRAY_Y+40)return -1;for(let k=0;k<3;k++)if(Math.abs(p.x-TRAY_X[k])<58&&this.tray[k]&&this.trayAp[k]>.6)return k;return -1},
  busy(){return!!(this.cur||this.ev.length||this.fl.length)},
- down(p){if(this.over||this.winT||this.tm<.35)return;
+ down(p){setGeo(this.big);if(this.over||this.winT||this.tm<.35)return;
   for(const c of this.chips)if(Math.abs(p.x-c.x)<=c.w/2+4&&Math.abs(p.y-c.y)<=22){sfx.tap();c.fn();return}
   if(this.mode){const i=this.pickCell(p);if(i>=0)this.toolAt(i);else if(this.trayAt(p)<0){this.mode=null;this.swapA=-1}return}
   const k=this.trayAt(p);
@@ -329,7 +333,7 @@ const Game={
   const st=cloneSt(this.st),ev=place(this.lv,st,i,this.tray[k]),cells=new Set(),pairs=[];let got=st.all-this.st.all;
   for(const e of ev){if(e.k==='mv'){cells.add(e.a);cells.add(e.b);if(pairs.length<7&&!pairs.some(p=>p.a===e.a&&p.b===e.b))pairs.push(e)}}
   const bursts=ev.filter(e=>e.k==='burst');return this.pv={cells,pairs,got,bursts,i}},
- update(dt){this.tm+=dt;const st=this.st;
+ update(dt){setGeo(this.big);this.tm+=dt;const st=this.st;
   for(let j=0;j<3;j++)if(this.trayAp[j]<1)this.trayAp[j]=Math.min(1,this.trayAp[j]+dt/.38);
   if(this.back){this.back.t+=dt/.18;if(this.back.t>=1)this.back=null}
   for(let i=0;i<N;i++){const a=-this.sq[i]*260-this.sv[i]*13;this.sv[i]+=a*dt;this.sq[i]+=this.sv[i]*dt;if(Math.abs(this.sq[i])<1e-4&&Math.abs(this.sv[i])<1e-3){this.sq[i]=0;this.sv[i]=0}this.sq[i]=clamp(this.sq[i],-.35,.35);
@@ -347,7 +351,7 @@ const Game={
   for(const s of this.smash){s.t+=dt;s.vy+=900*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;s.a+=s.r*dt}if(this.smash.length)this.smash=this.smash.filter(s=>s.t<1.1);
   this.fx.update(dt);this.fxS.update(dt);
   if(this.drag&&this.drag.moved)this.preview(this.drag.k,this.hover);
-  setSub(this.arc?'Clear the board':`Level ${this.lvNow} · clear the board`);
+  setSub(this.arc?'Clear the board':`${this.big?'Big · ':''}Level ${this.lvNow} · clear the board`);
   if(this.over)return;
   const idle=!this.busy()&&!this.bf.length;
   if(this.winT||(idle&&st.got>=this.lv.goal)){if(!this.winT){sfx.win();this.fxS.confetti();this.mode=null;this.drag=null;this.sel=-1}this.winT+=dt;if(this.winT>1.5)this.win();return}
@@ -364,13 +368,13 @@ const Game={
   modal({title:pads.length?'No room':'Board full',text:pads.length?`Only the ${[...new Set(pads)].join(' and ')} pad${pads.length>1?'s are':' is'} free, and no offered stack has that colour on top.${tail}`:`Every cell is taken and nothing can hop.${tail} Keep each colour in one corner so runs reach 10.`,btns:b})},
  win(){this.over=true;const st=Math.max(1,3-this.used);
   if(this.arc){AP.arcade.end(true,60+st*40);return}
-  const M=store.get('hexStars',{});M[this.level]=Math.max(st,M[this.level]||0);store.set('hexStars',M);
+  const M=store.get(starK(),{});M[this.level]=Math.max(st,M[this.level]||0);store.set(starK(),M);
   const free=CELLS.filter((c,i)=>this.lv.kind[i]!==1&&!this.st.B[i].length).length;
-  this.level++;store.set('hexLevel',this.level);
+  this.level++;store.set(lvK(),this.level);
   modal({title:'Board cleared!',stars:st,text:`All ${this.lv.goal} board tiles cleared with ${free} cells still free${this.used?`, ${this.used} booster${this.used>1?'s':''} used`:', no boosters'}.`,btns:[{t:'Next level',p:1,f:()=>{this.seed=seedFor(this.level);this.setup()}},{t:'Menu',f:()=>location.hash=''}]})},
 
  /* ---------- drawing ---------- */
- draw(g){const t=this.tm,lv=this.lv,st=this.st;blit(g,bg(),0,0);
+ draw(g){setGeo(this.big);const t=this.tm,lv=this.lv,st=this.st;blit(g,bg(),0,0);
   g.save();if(this.shake>0)g.translate(Math.sin(t*70)*this.shake*10,0);
   /* goal meter */
   const gl=lv.goal,f=clamp(this.shown/gl,0,1),mb=1+this.bump*.06;
@@ -452,7 +456,8 @@ const Game={
   if(this.winT>0){const u=clamp(this.winT/.35,0,1),s=.5+smooth(u)*.5+Math.max(0,.2-Math.abs(this.winT-.35))*.8;g.globalAlpha=u;g.save();g.translate(LW/2,250);g.scale(s,s);label(g,'Cleared!',0,0,48,'#ffd23f','#2b1d3a',9);g.restore();g.globalAlpha=1}},
 
  /* animated card (320x180): a stack drops in, two red runs hop onto a third tile by tile, ten red burst into the jar */
- art(g,t){const sc=.74,r=R*sc,cx=150,cy=116,th=TH*sc,S_=spr();
+ art(g,t){const was=BIGG;setGeo(false);try{this.art0(g,t)}finally{setGeo(was)}},
+ art0(g,t){const sc=.74,r=R*sc,cx=150,cy=116,th=TH*sc,S_=spr();
   const at=(q,rr2)=>({x:cx+1.5*r*q,y:cy+Math.sqrt(3)*r*K*(rr2+q/2)});
   honeyBg(g,320,180);const q=g.createRadialGradient(150,110,0,150,110,150);q.addColorStop(0,'rgba(255,210,120,.16)');q.addColorStop(1,'rgba(255,210,120,0)');g.fillStyle=q;g.fillRect(0,0,320,180);
   const cells=[[0,-1],[1,-1],[-1,0],[0,0],[1,0],[-1,1],[0,1]].map(([a,b])=>Object.assign(at(a,b),{q:a,r:b})).sort((a,b)=>a.y-b.y||a.x-b.x);
@@ -477,5 +482,5 @@ const Game={
   label(g,`${30-got} left`,262,19.5,12,'#fff','#2a2046',3);
   const k2=u>sb&&u<sb+1.2?1+.15*Math.sin((u-sb)*20):1;g.save();g.translate(64,22);g.scale(k2,k2);label(g,'10 burst!',0,0,17,'#ffd23f','#2b1d3a',5);g.restore()}
 };
-AP.register('hex',Game,{title:'Hex Appeal',blurb:'The honeycomb starts full of hex stacks. Drop your stacks beside them: matching tops hop across tile by tile, and ten of one colour burst. Clear every ringed board tile before you run out of room. Later: rocks, padlocks, colour pads and frozen stacks.'});
+AP.register('hex',Game,{title:'Hex Appeal',blurb:'The honeycomb starts full of hex stacks. Drop your stacks beside them: matching tops hop across tile by tile, and ten of one colour burst. Clear every ringed board tile before you run out of room. Later: rocks, padlocks, colour pads and frozen stacks.',big:true});
 })();

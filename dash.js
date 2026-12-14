@@ -67,12 +67,21 @@ function params(n){const L=Math.min(n,24);return{n:L,
  extra:L<3?8:L<4?3:L<5?4:L<6?3:L<9?2:L<14?1:0,
  arrows:L<6?0:L<12?1:2,crumble:L<7?0:L<13?2:3,gate:L>=9,tele:L>=11,haz:L>=13,falls:L>=8,
  slack:L<6?-1:L<7?8:L<10?6:L<13?5:L<17?4:3,lo:3+(L*.45|0),naive:L>=5,tries:L<3?80:L<7?400:L<10?1500:L<13?8000:20000}}
+/* Big boards: about twice the cells (up to 10x13, cells stay 35px+), one or two more rivers with roomier banks between them,
+   twice the strays, arrows and cracked floor, and a shortest route about twice as long as the same Small level. */
+function bigParams(n){const L=Math.min(n,24),P=params(n);return Object.assign(P,{big:1,
+ W:L<3?7:L<8?8:L<14?9:10,H:L<2?9:L<5?10:L<11?12:13,
+ bars:L<4?2:L<10?3:4,sp0:L<4?1:0,sp1:L<10?2:1,
+ stray:L<2?0:Math.min(12,2+(L/3|0)*2),
+ extra:L<3?12:L<4?5:L<5?6:L<6?4:L<9?3:L<14?2:L<20?1:0,
+ arrows:L<6?0:L<12?2:4,crumble:L<7?0:L<13?4:6,
+ slack:P.slack<0?-1:Math.round(P.slack*1.5),lo:6+(L*.9|0),win:8,ml:2,nodes:90000,rb:80,rc:60,tries:L<3?150:L<7?300:600})}
 function build(P,R){
  const ri=(a,b)=>a+Math.floor(R()*(b-a+1));
  const W=P.W,H=P.H,N=W*H,base=new Array(N).fill('.'),di=new Int8Array(N).fill(-1),dt=[];
  const reg=new Array(H).fill(-1),bars=[],gateBar=P.gate?ri(0,P.bars-1):-1;
  let y=1+ri(0,1),last=0;
- for(let b=0;b<P.bars;b++){const th=(b!==gateBar&&R()<P.thick)?2:1;bars.push({y,th,gate:b===gateBar});last=y+th-1;y+=th+1+ri(0,1)}
+ for(let b=0;b<P.bars;b++){const th=(b!==gateBar&&R()<P.thick)?2:1;bars.push({y,th,gate:b===gateBar});last=y+th-1;y+=th+1+ri(P.sp0||0,P.sp1==null?1:P.sp1)}
  if(last>H-2)return null;
  {let r=0,b=0;for(let yy=0;yy<H;yy++){if(b<bars.length&&yy===bars[b].y){yy+=bars[b].th-1;b++;r++;continue}reg[yy]=r}}
  const add=(c,t)=>{di[c]=dt.length;dt.push(t)};
@@ -104,22 +113,23 @@ function replay(L,path,ev){let s=init(L);for(const d of path){const x=slide(L,s,
 const TG={3:.72,4:.52};
 /* share of wins for a player who never takes a dash marked fall/zap but otherwise picks at random: the dial the curve is tuned on from level 5 */
 const CG=n=>n<5?0:Math.max(.02,.62*Math.pow(.8,n-5));
-function careful(L,R){let s=init(L),n=0;const cap=L.cap||30;while(n<cap){let w=0,m=[];for(let d=0;d<4;d++){const r=slide(L,s,d);if(!r)continue;if(r.out===1)w=1;else if(!r.out)m.push(r)}if(w)return true;if(!m.length)return false;s=m[Math.floor(R()*m.length)];n++}return false}
-function gen(n,salt){
- const P=params(n),R=rng((n*7919+(salt||0)*104729+17)>>>0);let best=null,bs=-1e9;
+function careful(L,R){let s=init(L),n=0;const cap=L.cap||L.rc||30;while(n<cap){let w=0,m=[];for(let d=0;d<4;d++){const r=slide(L,s,d);if(!r)continue;if(r.out===1)w=1;else if(!r.out)m.push(r)}if(w)return true;if(!m.length)return false;s=m[Math.floor(R()*m.length)];n++}return false}
+function gen(n,salt,big){
+ const P=big?bigParams(n):params(n),R=rng((n*7919+(salt||0)*104729+17+(big?55555:0))>>>0);let best=null,bs=-1e9;
+ const NO=P.nodes||16000,WN=P.win||4,ML=P.ml||1,sq=big?2:1,NB=big?200:120,NC=big?200:150;
  for(let at=0;at<P.tries||(!best&&at<5000);at++){
-  const seed=R.st(),L=build(P,R);if(!L)continue;L.seed=seed;
-  const s0=init(L),sl=P.slack<0?3:P.slack,r=solve(L,s0,{slack:sl,nodes:16000});
+  const seed=R.st(),L=build(P,R);if(!L)continue;L.seed=seed;if(big){L.rb=P.rb;L.rc=P.rc}
+  const s0=init(L),sl=P.slack<0?3:P.slack,r=solve(L,s0,{slack:sl,nodes:NO});
   if(r.min<0||r.over)continue;
-  const rn=solve(L,s0,{inf:true,nodes:16000});
+  const rn=solve(L,s0,{inf:true,nodes:NO});
   const fails=rn.min>0&&replay(L,rn.path)!==1;
   const ev=[];replay(L,r.path,ev);
   const has=k=>ev.some(e=>e.k===k)?1:0,used=has('switch')+has('tele')+has('crumble')+(L.patrol&&ev.some(e=>e.k==='step'&&L.patrol.includes(e.b))?2:0);
-  const hard=r.min>=P.lo&&r.min<=P.lo+4&&(!P.naive||(fails&&r.min>rn.min));
+  const hard=r.min>=P.lo&&r.min<=P.lo+WN&&(!P.naive||(fails&&r.min>rn.min));
   L.cap=P.slack<0?0:r.min+P.slack;
-  let sc=n<3?r.maxLeft*4-Math.abs(r.min-(3+n))*3-(fails?10:0):(hard?100:0)-Math.abs(r.min-(P.lo+2))*3+used*4+(fails?6:0)-(n>=5?Math.max(0,r.maxLeft-1)*3:0);
-  if(TG[n]){const R2=rng(at*131+n*7+1);let w=0;for(let i=0;i<120;i++)if(bot(L,R2))w++;sc-=Math.abs(w/120-TG[n])*160}
-  if(n>=5&&hard&&sc+1>bs){const R2=rng(at*131+n*7+1),T=CG(n);let w=0;for(let i=0;i<150;i++)if(careful(L,R2))w++;L.cw=w/150;sc-=Math.min(60,Math.abs(Math.log((w/150+.01)/(T+.01)))*22)}
+  let sc=n<3?r.maxLeft*4-Math.abs(r.min-(3+n)*sq)*3-(fails?10:0):(hard?100:0)-Math.abs(r.min-(P.lo+WN/2))*3+used*4+(fails?6:0)-(n>=5?Math.max(0,r.maxLeft-ML)*3:0);
+  if(TG[n]){const R2=rng(at*131+n*7+1);let w=0;for(let i=0;i<NB;i++)if(bot(L,R2))w++;sc-=Math.abs(w/NB-Math.pow(TG[n],sq))*160}
+  if(n>=5&&hard&&sc+1>bs){const R2=rng(at*131+n*7+1),T=Math.pow(CG(n),sq);let w=0;for(let i=0;i<NC;i++)if(careful(L,R2))w++;L.cw=w/NC;sc-=Math.min(60,Math.abs(Math.log((w/NC+.01)/(T+.01)))*22)}
   if(sc>bs){bs=sc;best=L;L.min=r.min;L.sol=r.path;L.maxLeft=r.maxLeft;L.cap=P.slack<0?0:r.min+P.slack;L.naive=rn.min;L.naiveFails=fails;L.hard=hard}
  }
  return best;
@@ -135,12 +145,61 @@ function mirror(L){const W=L.W,N=W*L.H,m=c=>((c/W)|0)*W+(W-1-c%W),base=new Array
 function baked(n,seed,flip){const P=params(n);let L=build(P,rng(seed));if(!L)return null;if(flip)L=mirror(L);
  const r=solve(L,init(L),{slack:P.slack<0?3:P.slack,nodes:16000});if(r.min<0)return null;
  L.min=r.min;L.sol=r.path;L.maxLeft=r.maxLeft;L.cap=P.slack<0?0:r.min+P.slack;L.seed=seed;return L}
-function level(n,v){/* v: arcade variant number, 0 for solo */
+/* Big levels: random layouts this size are rarely both solvable and long, so each one was grown offline in node: gen(n,0,true) picks a
+   start, then a hill-climb swaps cells and moves walls, keeping only layouts the solver still wins, aiming for about twice the Small
+   route and a careful-random-player win rate near the square of the Small one (two Small puzzles in a row). Stored as the whole layout,
+   one character per cell ('.' floor '#' wall 'E' flag 's' start 'S' button 'G' gate 'T' pad '0'-'3' arrow 'w' water 'p' plank 'c' cracked
+   'z' first cell of the spark's patrol), with the shortest route and the most planks you can arrive with, so it starts with no search.
+   Past level 30, Big levels 21-30 come back mirrored too. */
+const BAKEB=[['E.ppp.pwwwwwww##.....p.....#wwwwwww..p#pp.#...#p.s.p..p.#pp#.p.',6,6],
+ ['pppppE.wwwwwww...w..#.p.ppp..#.....wwwwwww#..p#..p.##.#.ps.p#wpp#.p.#.',8,7],
+ ['E...ww.#p..w..#.wwwwwwww..#.p.#.#...#p..wwwwwwww#.s#pp#p..........w.#.#p..#ppp..',10,2],
+ ['.#..ppEp....ww..wwwwwwww##..p...wwwwwwwwp#p.....#...#.w.wwwwwwww.ppp#wps.pp....#',10,2],
+ ['......ppE.p####.wwwwwwww##.w....w....p..wwwwwwww..p.##..wwwwwwww...w..p..#w##.#.p##p....#.p#s.p.',12,2],
+ ['.w..p..Ewwwwwwwwwwwwwwww...p..##wwwwwwwwpw#.w.pwp..p....p###...#wwwwwwwwp0#2.....#.#p#s##p.pw#w#',12,1],
+ ['ppE...w#wwwwwwww.#p.##..wwwwwwww.p.p#.w2....c..p#.cp#w#cwwwwwwww.p2w##w..#..p.w.#.###c#...p.s.#.',13,2],
+ ['.E...w#p.wwwwwwwwwpp..#.##..#..wc.##.##..##..wwwwwwwww..p.....#wwwwwwwww#c.scw##w.p.##.cp..#.p1.#.1wp#.pw.p.',14,0],
+ ['#w#c.pE.p.#Gp##0#.#..3....#w.wp.w.w.cS...#...wwwwwwwwww.##.#..#.##pppw.#wwwwwwwwwwwwwwwwww#.wcspc.#.##.#p..p',16,2],
+ ['#.#p....Ewwwwwwwww.##www#c##.#w..#G#.p#p..S..wwwwwwwww.wc..#..pwwwwwwwwww.#.3pp..psp....w###.#..pw##.##p0c#c',16,2],
+ ['p.#.GE##.wwwwwwwwwwwwwwwwww.pcT..cp###ww.#p..wwwwwwwww.1##p..#.....w##w.#T..ppp..cp.S.c..#wwwwwwwwwp#.sww#p#...ww.2##',16,0],
+ ['0.wpEc##.wwwwwwwwwp.2w..#..wwwwwwwwww#c.p.#p.wwwwwwwwww1#cp..T..p.G##p.p.p.##.ps.##.w.#.Sc#.w.w#..#w#..2T...#.w.w##p.',18,1],
+ ['.p..ww#.#.#c.pcEc...p#pc.#.#z..###p#0.#c.S0#Gwwwwwwwwww..##..##wwwwwwwww.p.pwp..#cw2Tp.3.wwwwwwwwww#.wps.#.#ww..T.pw#',18,1],
+ ['.#c3Ep.w.#c.#...#cw.wwwwwwwwww....#w.#.p###wwpp.0wwwwwwwwwww..#2.####.wwwwwwwwww####..T#w#w#c#0###w..z...c.S.p..#.s#w.pGppc.#p#p.T',19,2],
+ ['.p.Ew..#wwwwwwwwwwwwwwwwwwwwwwwc#ww.1.w.wwwwwwwwww.##...c.#.T.p#c#1w#.pp0pw#cpG.#p..wz..S0wwwwwwwwwwwp###sT......#p#.w#.pp#..cpc#p',20,2],
+ ['###.pT.wEcwwwwwwwwww#p#.Sp.wpww#.1#cp.c##0.p.p#cc.wwwwwwwwww1T#...w#.#2w.#.#pw..wwwwwwwwwwwwwwwwwwwwww.w#.p#s..#pp.Gz..p.#p#c..w#w',22,0],
+ ['#E.ppww.#wwwwwwwwwww..w.#3cc..wwwwwwwwwwwwwwwwwwwwc#G##w#..#wwwwwwwwwwSppc.#10wp..cT.p1##p.s.##ppw.#p#.p.p#w#..#.c.#ww##z..pw.T#w#',22,0],
+ ['#c..T.#E.c#wGp#p.#c.wwwwwwwwww.w#p#Twcw2wwwwwwwwwww.pcw#.pwwwwwwwwwwww#2w.##p.w.z..#...#..S.#..w#p1#p#c.#.w#p.p#...ps..#...p.###1.',24,0],
+ ['cEw#.###p.#..wcc#T.#wwwwwwwwww##.p#ww.##wwwwwwwwwwpw#.z...##p..0#S..###p.pp..Gw.##0#w#.wwwwwwwwwwwwwp.c.#.spppwwT.p.###3#c##..#3c.',24,0],
+ ['E#.#.T##2#wwwwwwwwww#S.cw#z..##..w#.p#p#.p3.#.ww..wwwwwwwwwwcp#ccwp#.wwwwwwwwwwwwwwwwwwwww##ww#w.s#1pw#c##w.pcp.p.Gp...T3w##p###p.',25,1],
+ ['pw.#G#wwE#wwwwwwwwww.2.p.z..c#wwwwwwwwww##p###c.wwp.#c...#ww#Twc#..p#pp.pSp#3c.w2.w##.#.##wwwwwwwwww....p#.w.##.#s.w.#..c#T.p2#.##',27,0],
+ ['.Ec.#..T#.wwwwwwwwww#.#w.pS..p2###.p2#.#c#.w#p.p.pwwwwwwwwww.c#0....#wwwwwwwwwww.w.##.pw.G###p.#c#c##p##.#p.pc.Tw#z...2#ww..sw#www',26,1],
+ ['wE..##Tpw3wwwwwwwwww#c1p.#.#.wwwwwwwwwwww..w.#.cp#wwwwwwwwww#wc.#p#w.0cz...#.pc#.#w.c#..TS#p#..p.p#.pG0.ww.##.#w..#wp.#s.p.##.....',28,0],
+ ['wwpEz..#cwwwwwwwwwww.2####.1.wwwwwwwwwww#w..#Tw###wppw......#wc.wp#.#S.w..#T.c.cwwwwwwwwww#...#.ps.c.##.p20.G#.###pp...#pcw#.p#.p#',26,0],
+ ['.ww#w.2.1#..E.Sz..####.##p.pc#.##c####.wwwwwwwwwww##T....p2...#ccwwpw.wwwwwwwwww#w##wcwGp.3#pp#w##p#wwwwwwwwww.#.w...ps#.#Tp..c#.p',26,1],
+ ['##0wz..Ecwwwwwwwwwww#GT.#w.#3c#.#.wp#.##wwwwwwwwww#..Scc2#.w##.wwp.ww.#p.#w#.p#c.T##w#....wwwwwwwwwwwwwwwwwwww.3..spp.wpcppp..p#p.',29,0],
+ ['pEwz.....wwwwwwwwwww#.w#.wpwwcwwwwwwwwwwwwwwwwwwww#.w#.cwwp.wwwwwwwwwwwwwwwwwwww.w##c.GwwT.#p####.pc2T.0p1#cp..##.Spp#s.p.pc3.pp.#',27,0],
+ ['cw.#GpE.#.wwwwwwwwww##2pT#c##0#p.c##p###w#pS#c.##.wwwwwwwwwww#...pwww#wwwwwwwwww.1..s..w.#.c.#wcw.#...p#.T#w#.pp3w.pp.##w...#z...#',28,1],
+ ['#p..pwEw3#wwwwwwwwwwwwwwwwwwww#...#p#p##w##.z...c.wwwwwwwwwwc..wc.T.#.ww.###pSwp1#cw.ww#cpwwwwwwwwww#..#ppGTp..#.w##.0pc#w1.#sp.##',28,1],
+ ['w#T0.###Ep.#.p#.#w..wwwwwwwwwwc.p.#.#.3##wpp#c#GSww###p..w.0..3.wz...#wwwwwwwwww##ww.#..#cwwwwwwwwwwwwwwwwwwww##pppwTcsppcw.c#.p#w',22,1]];
+function decodeBig(n,code){const P=bigParams(n),W=P.W,H=P.H,N=W*H;if(!code||code.length!==N)return null;
+ const base=new Array(N),di=new Int8Array(N).fill(-1),dt=[],T=[];let start=-1,exit=-1,patrol=null;
+ for(let c=0;c<N;c++){let ch=code[c];
+  if(ch==='w'||ch==='p'||ch==='c'){di[c]=dt.length;dt.push(ch==='w'?GAP:ch==='p'?TILE:CR);ch='.'}
+  else if(ch==='s'){start=c;ch='.'}else if(ch==='z'){patrol=[c,c+1,c+2,c+1];ch='.'}
+  else if(ch==='E')exit=c;else if(ch==='T')T.push(c);
+  base[c]=ch}
+ if(start<0||exit<0)return null;
+ return{W,H,base,di,dt,start,exit,falls:P.falls,patrol,pads:T.length===2?T:null}}
+function bakedBig(n,e,flip){let L=decodeBig(n,e[0]);if(!L)return null;if(flip)L=mirror(L);const P=bigParams(n);
+ L.min=e[1];L.maxLeft=e[2];L.cap=P.slack<0?0:e[1]+P.slack;L.big=1;return L}
+function level(n,v,big){/* v: arcade variant number, 0 for solo */
+ if(big){const B=BAKEB.length;if(n>B){const k=n-B-1,b=B-10+k%10;return bakedBig(b+1,BAKEB[b],((k/10|0)+1)%2===1)||gen(n,0,true)}
+  return bakedBig(n,BAKEB[n-1],false)||gen(n,0,true)}
  if(n>BAKE.length){const k=n-BAKE.length-1,b=BAKE.length-10+k%10;return baked(b+1,BAKE[b],((k/10|0)+1)%2===1)||gen(n,0)}
  if(!v)return baked(n,BAKE[n-1],false)||gen(n,0);
  const opts=[BAKE[n-1]].concat(ARCB[n-1]||[]),seed=opts[v%opts.length];return baked(n,seed,(v>>2)%2===1)||gen(n,v)}
 /* random-walk bot used to prove the curve in tests */
-function bot(L,R){let s=init(L),n=0,g=0;const cap=L.cap||40;while(n<cap&&g++<400){const x=slide(L,s,Math.floor(R()*4));if(!x)continue;n++;if(x.out===1)return true;if(x.out)return false;s=x}return false}
+function bot(L,R){let s=init(L),n=0,g=0;const cap=L.cap||L.rb||40;while(n<cap&&g++<400){const x=slide(L,s,Math.floor(R()*4));if(!x)continue;n++;if(x.out===1)return true;if(x.out)return false;s=x}return false}
 
 /* ---------- drawing helpers ---------- */
 function drawPlank(g,x,y,w,h){
@@ -194,10 +253,13 @@ const TIPS={1:'Swipe to dash. Planks bridge the water',2:'You only stop at walls
 const Game={
  cache:{},
  bestLine(){const b=store.get('dashBest',0);return b?'Most spare planks '+b:''},
- begin(arc){this.arc=arc||null;this.level=arc?clamp(Math.round(1+(arc.level-1)*.75),1,14):/* arcade climbs slower: round 4 plays level 3, round 8 level 6, so a round stays under a minute */store.get('dashLevel',1);this.salt=arc?rnd(1,999999):0;this.arcL=null;this.setup()},
+ begin(arc){this.arc=arc||null;this.level=arc?clamp(Math.round(1+(arc.level-1)*.75),1,14):/* arcade climbs slower: round 4 plays level 3, round 8 level 6, so a round stays under a minute */store.get(this.lk(),1);this.salt=arc?rnd(1,999999):0;this.arcL=null;this.setup()},
+ /* Big boards come from the menu's Small / Big switch; AP.big() is always false in arcade runs */
+ isBig(){return!this.arc&&!!(AP.big&&AP.big())},
+ lk(){return this.isBig()&&AP.lvKey?AP.lvKey('dash'):'dashLevel'},
  setup(){
-  const n=this.level;let L;
-  if(this.arc)L=this.arcL||(this.arcL=level(n,this.salt));else L=this.cache[n]||(this.cache[n]=level(n,0));
+  const n=this.level,big=this.isBig(),ck=(big?'B':'')+n;let L;
+  if(this.arc)L=this.arcL||(this.arcL=level(n,this.salt));else L=this.cache[ck]||(this.cache[ck]=level(n,0,big));
   this.L=L;this.s=init(L);this.v={d:this.s.d.slice(),st:0,gate:0};
   this.cs=Math.min(56,Math.floor(372/L.W),Math.floor(464/L.H));this.ox=(LW-L.W*this.cs)/2;this.oy=92+(470-L.H*this.cs)/2;
   this.rx=this.X(L.start);this.ry=this.Y(L.start);this.dir=2;this.run=false;
@@ -206,13 +268,13 @@ const Game={
   this.pop=new Array(L.dt.length).fill(0);this.gateH=1;
   this.hzA=L.patrol?L.patrol[0]:-1;this.hzB=this.hzA;this.hzU=1;
   this.fx=new FX();this.drag=null;this.hold=false;this._lk=null;this.hist=[];this.undos=this.arc?0:3;
-  hud('Tile and Error','Level '+n);this.pill();
+  hud('Tile and Error',(L.big?'Big · ':'')+'Level '+n);this.pill();
   if(!this.arc)dock([{id:'undo',label:'Undo',icon:ICON_UNDO,n:this.undos,fn:()=>this.undo(),aria:'Take back the last dash'}]);
   if(!this.arc&&TIPS[n])toast(TIPS[n]);
  },
  X(c){return this.ox+(c%this.L.W+.5)*this.cs},
  Y(c){return this.oy+(((c/this.L.W)|0)+.5)*this.cs},
- pill(){const L=this.L;setSub('Level '+this.level+(L.cap?'':' · '+this.swipes+' swipes'));if(L.cap){const left=L.cap-this.swipes;setPill(left+(left===1?' swipe':' swipes'),left<=2)}else setPill('Planks '+this.v.st)},
+ pill(){const L=this.L;setSub((L.big?'Big · ':'')+'Level '+this.level+(L.cap?'':' · '+this.swipes+' swipes'));if(L.cap){const left=L.cap-this.swipes;setPill(left+(left===1?' swipe':' swipes'),left<=2)}else setPill('Planks '+this.v.st)},
  down(p){this.drag={x:p.x,y:p.y};this.hold=true},
  lands(){const k=skey(this.s);if(this._lk===k)return this._lv;this._lk=k;const a=[];for(let d=0;d<4;d++){const ev=[],r=slide(this.L,this.s,d,ev);if(r)a.push({d,r,cells:ev.filter(e=>e.k==='step').map(e=>e.b),tele:ev.some(e=>e.k==='tele'),cost:ev.filter(e=>e.k==='bridge').length})}return this._lv=a},
  move(p){const d=this.drag;if(!d)return;const dx=p.x-d.x,dy=p.y-d.y;if(dx*dx+dy*dy<16*16)return;this.drag=null;this.swipe(Math.abs(dx)>Math.abs(dy)?(dx>0?1:3):(dy>0?2:0))},
@@ -265,9 +327,9 @@ const Game={
   if(o===2)return this.lose('fall');
   if(o===3)return this.lose('zap');
   if(L.cap&&this.swipes>=L.cap)return this.lose('cap');
-  const r=solve(L,this.s,{maxDepth:L.cap?L.cap-this.swipes:null,nodes:20000});
+  const NS=L.big?60000:20000,r=solve(L,this.s,{maxDepth:L.cap?L.cap-this.swipes:null,nodes:NS});
   if(r.min<0&&!r.over){/* say what actually blocks: the spark's timing, the swipe count, or planks */
-   const md=L.cap?L.cap-this.swipes:null;this.stuckWhy=L.patrol&&solve(Object.assign({},L,{patrol:null}),this.s,{maxDepth:md,nodes:20000}).min>=0?'spark':L.cap&&solve(L,this.s,{nodes:20000}).min>=0?'swipes':'planks';
+   const md=L.cap?L.cap-this.swipes:null;this.stuckWhy=L.patrol&&solve(Object.assign({},L,{patrol:null}),this.s,{maxDepth:md,nodes:NS}).min>=0?'spark':L.cap&&solve(L,this.s,{nodes:NS}).min>=0?'swipes':'planks';
    return this.lose('stuck')}
   if(this.buf>=0){const b=this.buf;this.buf=-1;this.swipe(b)}
  },
@@ -285,7 +347,7 @@ const Game={
   const stars=1+(left>=Math.ceil(ml/2)?1:0)+(left>=ml?1:0);
   if(this.arc){AP.arcade.end(true,60+stars*30+Math.min(50,left*10));return}
   store.set('dashBest',Math.max(left,store.get('dashBest',0)));
-  this.level++;store.set('dashLevel',this.level);
+  this.level++;store.set(this.lk(),this.level);
   modal({title:'Flag reached!',stars,big:left?'+'+left+(left===1?' plank':' planks'):'',text:`${this.swipes} swipes (the quickest route takes ${L.min}). `+(stars===3?'Nothing wasted.':`Arrive with ${ml} spare ${ml===1?'plank':'planks'} for three stars.`),btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  update(dt){
   this.t+=dt;this.fx.update(dt);
@@ -455,5 +517,5 @@ const Game={
  }
 };
 Game._logic={slide,solve,gen,init,bot,rng,params,replay,careful,CG,level,baked,mirror,BAKE,ARCB};
-AP.register('dash',Game,{title:'Tile and Error',blurb:'Swipe and your runner dashes until a wall stops them. Scoop up planks on the way and they get laid across the gaps one by one. Take the wrong route and you run dry before the flag.'});
+AP.register('dash',Game,{big:true,title:'Tile and Error',blurb:'Swipe and your runner dashes until a wall stops them. Scoop up planks on the way and they get laid across the gaps one by one. Take the wrong route and you run dry before the flag.'});
 })();

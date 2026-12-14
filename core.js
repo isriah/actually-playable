@@ -99,7 +99,11 @@ $('#restart').onclick=()=>{if(scene){scene.setup();sfx.tap()}};
 const sb=$('#snd');sb.classList.toggle('off',muted);sb.onclick=()=>{muted=!muted;store.set('mute',muted);sb.classList.toggle('off',muted);sfx.tap()};
 /* ---- arcade run: a random game each round, three lives, one score ---- */
 const arcade={on:false,round:0,lives:3,score:0,bag:[],last:null,nextKey:null,
- pick(){const ks=Object.keys(games);if(!this.bag.length){this.bag=shuffle(ks.slice());if(ks.length>1&&this.bag[this.bag.length-1]===this.last)this.bag.reverse()}return this.last=this.bag.pop()},
+ /* games the player switched off for arcade runs (saved); never lets the pool go empty */
+ off(){const o=store.get('arcOff',[]);return Array.isArray(o)?o.filter(k=>games[k]):[]},
+ pool(){const o=this.off(),ks=Object.keys(games).filter(k=>!o.includes(k));return ks.length?ks:Object.keys(games)},
+ toggle(k){const o=this.off(),i=o.indexOf(k);if(i>=0)o.splice(i,1);else{if(this.pool().length<=1&&this.pool()[0]===k)return false;o.push(k)}store.set('arcOff',o);return true},
+ pick(){const ks=this.pool();if(!this.bag.length){this.bag=shuffle(ks.slice());if(ks.length>1&&this.bag[this.bag.length-1]===this.last)this.bag.reverse()}return this.last=this.bag.pop()},
  start(){Object.assign(this,{on:true,round:0,lives:3,score:0,bag:[],last:null});this.nextKey=this.pick();this.next()},
  next(){this.round++;const G=games[this.nextKey];dock(null);fit();scene=G;G.begin({round:this.round,level:this.round})},
  /* a game calls this when its round ends: win (true/false) and points for a win (roughly 50-200) */
@@ -109,11 +113,20 @@ const arcade={on:false,round:0,lives:3,score:0,bag:[],last:null,nextKey:null,
   this.nextKey=this.pick();
   modal({title:win?`Round ${this.round} cleared`:'Round failed',big:win?'+'+pts:'',text:`Score ${this.score} · ${this.lives} ${this.lives===1?'life':'lives'} left. Next up: ${games[this.nextKey].meta.title}.`,btns:[{t:'Next game',p:1,f:()=>this.next()},{t:'End run',f:()=>location.hash=''}]})}
 };
-function buildMenu(){$('#cards').innerHTML=`<article class="card wide"><a class="art" href="#arcade" aria-label="Start an arcade run"><canvas id="art_arcade"></canvas></a><div class="cb"><div class="row"><h2>Arcade run</h2><span class="lv" id="best_arcade" hidden></span></div><p>A random game every round, a little harder each time. Three lives, one running score. See how far you get.</p><a class="play" href="#arcade">Start a run</a></div></article>`+
- Object.keys(games).map(k=>{const m=games[k].meta;return`<article class="card"><a class="art" href="#${k}" aria-label="Play ${m.title}"><canvas id="art_${k}"></canvas></a><div class="cb"><div class="row"><h2>${m.title}</h2><span class="lv" id="best_${k}" hidden></span><span class="lv" id="lv_${k}"></span></div><p>${m.blurb}</p><a class="play" href="#${k}">Play</a></div></article>`}).join('');
- arts.length=0;arts.push({id:'#art_arcade',wide:true,fn:(g,t,W)=>{const ks=Object.keys(games),n=ks.length,off=(t*14)%(320*n);for(let i=0;i*320-off<W;i++){g.save();g.translate(i*320-off,0);g.beginPath();g.rect(0,0,320,180);g.clip();games[ks[i%n]].art(g,t);g.restore();g.fillStyle='#2b1d3a';g.fillRect(i*320-off-2,0,4,180)}}});
+function buildMenu(){$('#cards').innerHTML=`<article class="card wide"><a class="art" href="#arcade" aria-label="Start an arcade run"><canvas id="art_arcade"></canvas></a><div class="cb"><div class="row"><h2>Arcade run</h2><span class="lv" id="best_arcade" hidden></span></div><p>A random game every round, a little harder each time. Three lives, one running score. See how far you get.</p><p class="mix" id="arc_mix"></p><a class="play" href="#arcade">Start a run</a></div></article>`+
+ Object.keys(games).map(k=>{const m=games[k].meta;return`<article class="card"><a class="art" href="#${k}" aria-label="Play ${m.title}"><canvas id="art_${k}"></canvas></a><div class="cb"><div class="row"><h2>${m.title}</h2><span class="lv" id="best_${k}" hidden></span><span class="lv" id="lv_${k}"></span></div><p>${m.blurb}</p><div class="acts"><a class="play" href="#${k}">Play</a><button class="arc" type="button" data-arc="${k}"></button></div></div></article>`}).join('');
+ $('#cards').onclick=e=>{const b=e.target.closest('[data-arc]');if(!b)return;if(arcade.toggle(b.dataset.arc)){sfx.tap();renderMenu()}else toast('Keep at least one game in arcade runs')};
+ arts.length=0;arts.push({id:'#art_arcade',wide:true,fn:(g,t,W)=>{const ks=arcade.pool(),n=ks.length,off=(t*14)%(320*n);for(let i=0;i*320-off<W;i++){g.save();g.translate(i*320-off,0);g.beginPath();g.rect(0,0,320,180);g.clip();games[ks[i%n]].art(g,t);g.restore();g.fillStyle='#2b1d3a';g.fillRect(i*320-off-2,0,4,180)}}});
  for(const k in games)arts.push({id:'#art_'+k,fn:(g,t)=>games[k].art(g,t)})}
-function renderMenu(){for(const k in games){const e=$('#lv_'+k);if(e)e.textContent='Level '+store.get(k+'Level',1);const b=$('#best_'+k);if(b){const s=games[k].bestLine();b.textContent=s;b.hidden=!s}}
+/* board size: the player picks Small or Big on the menu. A game that supports Big registers with meta.big=true, asks AP.big() in begin()/setup(), and keeps its Big progress under AP.lvKey(key). Arcade runs are always Small. */
+function wantBig(){return store.get('size','small')==='big'}
+function big(){return !arcade.on&&wantBig()}
+function lvKey(k){return k+(big()&&games[k]&&games[k].meta.big?'LevelBig':'Level')}
+function renderMenu(){const wb=wantBig();for(const b of document.querySelectorAll('[data-size]'))b.setAttribute('aria-pressed',(b.dataset.size==='big')===wb);
+ const sn=$('#size_note');if(sn){const nb=Object.keys(games).filter(k=>games[k].meta.big).length;sn.textContent=wb?(nb?`Big boards make longer levels and keep their own progress. ${nb} of ${Object.keys(games).length} games have them so far; the rest play at their usual size.`:'No game has a Big board yet, so everything plays at its usual size.'):''}
+ for(const k in games){const e=$('#lv_'+k);if(e){const isB=wb&&games[k].meta.big;e.textContent=(isB?'Big · ':'')+'Level '+store.get(k+(isB?'LevelBig':'Level'),1)}const b=$('#best_'+k);if(b){const s=games[k].bestLine();b.textContent=s;b.hidden=!s}}
+ const off=arcade.off(),tot=Object.keys(games).length,inN=arcade.pool().length;for(const b of document.querySelectorAll('[data-arc]')){const on=!off.includes(b.dataset.arc)||inN===tot;b.setAttribute('aria-pressed',on);b.textContent=on?'In arcade':'Not in arcade';b.setAttribute('aria-label',(on?'In arcade runs':'Left out of arcade runs')+': '+games[b.dataset.arc].meta.title+'. Tap to change.')}
+ const mx=$('#arc_mix');if(mx)mx.textContent=inN===tot?`All ${tot} games are in the mix. Use the "In arcade" button on a game to leave it out.`:`${inN} of ${tot} games in the mix.`;
  const ab=store.get('arcBest',0),e=$('#best_arcade');e.textContent='Best run '+ab;e.hidden=!ab}
 function route(){const h=location.hash.slice(1),G=games[h];arcade.on=false;$('#restart').hidden=h==='arcade';frame.classList.remove('adon');
  if(h==='ads'&&window.AP.adReel){$('#menu').hidden=true;$('#stage').hidden=false;fit();dock(null);closeModal();scene=null;window.AP.adReel()}
@@ -122,6 +135,8 @@ function route(){const h=location.hash.slice(1),G=games[h];arcade.on=false;$('#r
  else{scene=null;closeModal();$('#stage').hidden=true;$('#menu').hidden=false;renderMenu()}}
 /* register(key, Game, {title, blurb}); the game gets its own menu card and joins the arcade pool */
 function register(key,G,meta){G.meta=meta;games[key]=G}
-function boot(){buildMenu();addEventListener('hashchange',route);route();requestAnimationFrame(loop)}
-return{games,arcade,getScene:()=>scene,setScene:s=>{scene=s},$,LW,LH,TAU,COL,rnd,rand,clamp,lerp,smooth,shuffle,store,shade,rr,dot,ell,label,sprite,blit,sfx,FX,toast,modal,closeModal,hud,setSub,setPill,dock,dockSet,register,boot};
+function boot(){/* installed app: ask the browser to keep saved progress rather than clear it when storage runs short */
+ try{if((matchMedia('(display-mode: standalone)').matches||navigator.standalone)&&navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{})}catch(e){}
+ buildMenu();for(const b of document.querySelectorAll('[data-size]'))b.onclick=()=>{store.set('size',b.dataset.size);sfx.tap();renderMenu()};addEventListener('hashchange',route);route();requestAnimationFrame(loop)}
+return{games,arcade,big,lvKey,getScene:()=>scene,setScene:s=>{scene=s},$,LW,LH,TAU,COL,rnd,rand,clamp,lerp,smooth,shuffle,store,shade,rr,dot,ell,label,sprite,blit,sfx,FX,toast,modal,closeModal,hud,setSub,setPill,dock,dockSet,register,boot};
 })();

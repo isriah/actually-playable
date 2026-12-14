@@ -81,29 +81,40 @@ function greedy(P0,cap,R){const P=cloneP(P0),A=adjOf(P),path=[];refreshOpen(P,A)
   doMove(P,mv[0],mv[1]);path.push(mv);for(const r of P.pr[mv[0]])rowUpd(P,A,r);refreshOpen(P,A);m++}
  return{ok:true,moves:m,path}}
 /* difficulty dials */
-function params(L){const i=Math.min(L,20)-1,x=L>20?Math.min(2,Math.floor((L-20)/6)):0;return{
+function params(L,big){if(big)return paramsBig(L);const i=Math.min(L,20)-1,x=L>20?Math.min(2,Math.floor((L-20)/6)):0;return{
  n:[3,3,4,4,5,5,6,6,6,7,7,7,8,8,8,9,9,9,10,10][i],
  cols:L<=6?4:5,rows:L<=2?4:L<=12?5:6,
  k:[1,2,3,3,4,4,5,5,5,6,6,6,7,7,7,8,8,8,9,9][i]+x,
  spare:[9,8,8,7,7,6,6,6,5,5,5,4,4,3,3,3,2,2,2,2][i],chain:L<12?0:.6,
  locks:[0,0,0,0,0,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4][i],
  rings:L<8?0:L<14?1:2,keyed:L<10?0:1}}
+/* Big board: about twice the ropes on a denser 5x7 to 6x9 pegboard (holes still 47+ px apart), roughly 2.2x the scramble, so a level takes 2-3 times as long; same shape of climb by level number */
+/* the Small level's fewest moves, by level, and the Big target: about 2.3 times that */
+const SMIN=[1,2,2,2,3,3,3,3,3,4,4,4,5,5,5,6,6,6,7,7],bigTm=L=>Math.round(2.3*(L<=20?SMIN[L-1]:Math.min(9,7+Math.floor((L-20)/6))));
+function paramsBig(L){const i=Math.min(L,20)-1,rings=L<8?0:L<14?2:3;return{
+ big:true,n:[6,6,8,9,10,11,12,13,13,14,15,15,16,17,17,18,19,19,20,21][i],
+ cols:L<=6?5:6,rows:L<=4?7:L<=12?8:9,
+ k:Math.round(bigTm(L)*1.3)+1,
+ spare:[16,14,14,13,12,11,11,10,9,9,8,7,7,6,6,5,5,4,4,4][i],chain:L<12?0:.6,
+ locks:[0,0,0,0,0,2,2,2,3,3,4,4,5,5,6,6,7,7,8,8][i],
+ rings,ringAt:[1,5,10].slice(0,rings),keyed:L<10?0:L<16?1:2}}
 /* move cap: none on levels 1-3, then about twice the best known answer, tightening to about 1.15x (never less than +2) by level 20 */
 function capOf(L,min){if(L<=3)return 0;const f=2-.85*(Math.min(L,20)-4)/16;return Math.max(min+2,Math.ceil(min*f-1e-9))}
 /* how often the obvious greedy player runs dry (no move lowers the crossing count): the share of levels' worth of 'think ahead' */
 function stuckRate(P,seed,N){const R=rng32(seed^0x5bd1e995);let s=0;for(let i=0;i<N;i++)if(!greedy(P,99,R).ok)s++;return s/N}
 function gTarget(L){return L<5?0:L<12?.14+(L-5)*.048:Math.min(.93,.5+(L-13)*.058)}
+function scoreBig(L,P){return-Math.abs(P.gs-gTarget(L))*12-Math.abs(P.min-bigTm(L))*1.5+(P.exact?1:0)}
 function score(L,P){const tm=Math.min(params(L).k,Math.round(1+L*.3));return-Math.abs(P.gs-gTarget(L))*12-Math.abs(P.min-tm)*2+(P.exact?1:0)}
 /* the jittered peg grid: the first draws from a level's random stream */
 function pegs(R,pm){const{cols,rows}=pm,sx=Math.min(98,284/(cols-1)),sy=Math.min(112,456/(rows-1)),x0=200-sx*(cols-1)/2,y0=418-sy*(rows-1)/2,px=[],py=[];
  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){px.push(x0+c*sx+(R()*2-1)*5+(r%2?6:-6));py.push(y0+r*sy+(R()*2-1)*6+(c%2?4:-4))}
  return[px,py]}
 /* one candidate level: a solved layout, scrambled by k plug moves, trimmed of spare holes, then solved again for the true minimum */
-function build(L,seed,budget){const R=rng32(seed),pm=params(L),ri=(a)=>Math.floor(R()*a);
+function build(L,seed,budget,big){const R=rng32(seed),pm=params(L,big),ri=(a)=>Math.floor(R()*a);
  const{n}=pm,[px,py]=pegs(R,pm);
  const NP=px.length;let P=null;
  lay:for(let at=0;at<60;at++){const occ=new Array(NP).fill(-1),ra=[],rb=[],pos=[],pr=[];let nring=0;
-  const ringAt=pm.rings>1?[1,4]:pm.rings?[1]:[];
+  const ringAt=pm.ringAt||(pm.rings>1?[1,4]:pm.rings?[1]:[]);
   for(let i=0;i<n;i++){let ok=false;const ring=ringAt.includes(i);
    for(let c=0;c<260&&!ok;c++){let a,pa=-1;
     if(ring){pa=R()<.5?ra[i-1]:rb[i-1];a=pos[pa]}else{a=ri(NP);if(occ[a]>=0)continue}
@@ -139,11 +150,11 @@ function build(L,seed,budget){const R=rng32(seed),pm=params(L),ri=(a)=>Math.floo
  {const extra=[];let fh=0;for(let peg=0;peg<NP;peg++)if(P.occ[peg]<0){if(homes.has(peg))fh++;else extra.push(peg)}
   for(let i=extra.length-1;i>0;i--){const j=ri(i+1);[extra[i],extra[j]]=[extra[j],extra[i]]}
   const keep=Math.max(0,pm.spare-fh);for(let i=keep;i<extra.length;i++)P.alive[extra[i]]=false}
- let res=solve(P,rev.length,budget),sol=rev,exact=false;if(res.sol){sol=res.sol;exact=true}
+ let res=big&&rev.length>6?{sol:null}:solve(P,rev.length,budget),sol=rev,exact=false;if(res.sol){sol=res.sol;exact=true}
  else{/* search ran out: tighten the known answer with a few runs of the greedy player */
-  const G0=rng32(seed^0x2545f491);for(let i=0;i<10;i++){const r=greedy(P,sol.length-1,G0);if(r.ok)sol=r.path}}
+  const G0=rng32(seed^0x2545f491);for(let i=0;i<(big?24:10);i++){const r=greedy(P,sol.length-1,G0);if(r.ok)sol=r.path}}
  /* a chained plug: stays shut until a certain rope has been untangled (picked so the known solution still works) */
- if(pm.keyed){const Q=cloneP(P),A=adjOf(Q),A0=A.slice();let freed=0,best=null;
+ for(let kk=0;kk<pm.keyed;kk++){const Q=cloneP(P),A=adjOf(Q),A0=A.slice();let freed=0,best=null;
   sol.forEach(([p,peg],t)=>{if(t>0&&Q.lock[p]===0&&Q.pr[p].length===1&&!sol.slice(0,t).some(m=>m[0]===p)){for(let r=0;r<Q.n;r++)if(freed>>r&1&&A0[r]&&!Q.pr[p].includes(r)&&(!best||t>=best.t))best={t,p,r}}
    doMove(Q,p,peg);for(const r of Q.pr[p])rowUpd(Q,A,r);for(let r=0;r<Q.n;r++)if(!A[r])freed|=1<<r});
   if(best){P.lock[best.p]=2;P.key[best.p]=best.r}}
@@ -152,7 +163,7 @@ function build(L,seed,budget){const R=rng32(seed),pm=params(L),ri=(a)=>Math.floo
  return P}
 /* levels 1-24 use seeds picked offline so the climb is smooth (greedy play fails a little more each level); others choose among a few candidates */
 const SEEDJ=[0,2,0,1,85,319,287,298,228,6,372,112,8,344,267,194,95,96,293,138,53,150,50,120];
-const seedOf=(L,j,base)=>(base*2654435761>>>0)+L*7919+j*104729+17,budOf=L=>L>12?26000:40000;
+const seedOf=(L,j,base)=>(base*2654435761>>>0)+L*7919+j*104729+17,budOf=L=>L>12?26000:40000,seedBig=(L,j)=>(seedOf(L,j,0)^0x3c6ef372)>>>0;
 /* finished layouts baked offline from pick(): solo levels 1-40, and 8 arcade layouts (bases 1-8) for each arcade level 3-13; anything else falls back to the search */
 const BAKE=[
 [7936,[0,2,4],[1,3,5],[9,12,13,0,4,8],[14],"000000",[],[1,1],1,1,0],
@@ -195,6 +206,47 @@ const BAKE=[
 [1034042,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[16,23,27,26,15,9,22,25,8,17,4,14,7,29,6,20,10,5],[0,1,2,12,13,18,19,21,24,28],"000000021010001010",[7,8],[13,11,0,29,4,16,11,3,7,14],0,7,0.75],
 [623045,[0,1,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[20,29,2,10,12,26,24,3,17,19,6,27,25,22,0,9,21,7],[1,4,5,11,14,15,16,18,23,28],"000000010100100102",[17,8],[5,13,13,26,2,22,6,2,14,8,0,24,11,0,17,27],0,8,1],
 [630964,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[10,27,24,14,3,12,8,15,6,13,17,20,22,9,7,18,4,28],[1,2,5,16,19,21,23,25,26,29],"010010000010200010",[12,9],[6,11,3,0,14,14,17,7,12,8,0,22],0,6,0.9375]];
+const BAKE_BIG=[
+[1013902450,[0,2,4,6,8,10],[1,3,5,7,9,11],[6,10,21,26,13,5,18,7,1,33,3,16],[19,20,24,28,29,30,31],"000000000000",[],[4,0,10,11],1,4,0],
+[1012765309,[0,2,4,6,8,10],[1,3,5,7,9,11],[21,18,16,23,32,12,26,3,30,13,6,33],[0,1,2,4,5,10,15,22,25],"000000000000",[],[0,7,2,9,4,28,6,8,9,11],1,5,0],
+[1013909125,[0,2,4,6,8,10,12,14],[1,3,5,7,9,11,13,15],[27,4,22,29,14,5,2,11,1,33,9,10,16,15,0,28],[12,13,26,30,31],"0000000000000000",[],[8,21,14,34,5,23,10,0,2,19],0,8,0],
+[1013876927,[0,2,4,6,8,10,12,14,16],[1,3,5,7,9,11,13,15,17],[32,9,17,14,33,27,8,34,2,28,5,4,1,24,20,19,16,21],[13,18,25,26],"000000000000000000",[],[1,31,13,0,15,6,3,30,10,3],0,8,0],
+[1013760167,[0,2,4,6,8,10,12,14,16,18],[1,3,5,7,9,11,13,15,17,19],[11,23,37,13,2,36,15,39,32,17,30,18,6,33,26,9,20,7,34,21],[1,3,14,19,22,27,29,38],"00000000000000000000",[],[13,5,10,24,15,30,6,9,1,15,19,33,17,10],0,10,0],
+[1014205983,[0,2,4,6,8,10,12,14,16,18,20],[1,3,5,7,9,11,13,15,17,19,21],[31,24,4,12,15,29,7,13,21,35,34,20,19,37,25,39,9,36,10,33,3,26],[1,8,14,22,28,32,38],"0001000100000000000000",[],[19,0,11,33,5,16,15,30,20,2,0,29,2,17],0,10,0.1875],
+[1013119803,[0,2,4,6,8,10,12,14,16,18,20,22],[1,3,5,7,9,11,13,15,17,19,21,23],[8,33,17,37,47,20,23,11,2,21,29,26,3,39,41,13,9,14,40,18,24,38,4,43],[0,1,6,7,15,16,25,28,30,31,32,42,46],"010000100000000000000000",[],[12,45,22,44,3,5,15,35,11,22,0,19,9,3],0,10,0.0625],
+[1011543261,[0,1,3,5,7,8,10,12,14,16,18,20,22],[1,2,4,6,8,9,11,13,15,17,19,21,23],[40,29,18,41,12,2,43,37,20,36,35,0,24,10,1,44,33,4,3,42,45,47,22,15],[5,6,7,11,13,17,19,26,28,30,32,34,38,46],"000000000010000000000010",[],[2,23,3,18,11,41,15,0,6,14,16,9,18,44],0,10,0.25],
+[1012504760,[0,1,3,5,7,8,10,12,14,16,18,20,22],[1,2,4,6,8,9,11,13,15,17,19,21,23],[36,22,27,46,43,7,39,23,33,16,24,3,20,32,35,41,5,26,21,13,34,1,42,2],[0,10,12,14,17,25,28,29,31,38,40,44,45,47],"001000000100010000000000",[],[20,6,5,34,18,7,0,11,10,9,17,4,1,15],0,10,0.3125],
+[1012388000,[0,0,3,5,7,7,10,12,14,16,18,20,22,24],[1,2,4,6,8,9,11,13,15,17,19,21,23,25],[7,47,19,42,11,25,46,29,30,43,40,5,8,27,13,22,0,23,41,24,36,38,44,10,18,17],[1,3,6,14,15,16,28,31,34,37,39],"00000000200010000010100000",[8,13],[3,4,7,42,25,12,22,2,19,29,14,21,11,33,13,17,8,44],0,13,0.5],
+[1014240916,[0,1,3,5,7,7,10,12,14,16,18,20,22,24,26],[1,2,4,6,8,9,11,13,15,17,19,21,23,25,27],[20,34,47,24,17,27,10,1,14,42,45,16,5,39,26,4,12,32,43,6,23,7,38,28,36,35,18,11],[2,3,9,13,15,25,31,37,40,41,46],"1010000000100000020010000000",[17,14],[4,30,26,17,24,29,11,44,21,16,12,33,18,0,9,19,1,36,17,18],0,13,0.375],
+[1014132380,[0,1,3,5,7,8,10,12,14,16,18,20,22,24,26],[1,2,4,6,8,9,11,13,15,17,19,21,23,25,27],[16,33,24,43,21,5,37,14,34,13,46,39,36,30,3,31,18,38,20,22,41,8,0,10,28,42,7,29],[1,6,17,19,23,25,26,32,35,40,44,45,47],"0010000000010002100000100000",[15,14],[8,2,26,11,17,7,21,34,1,15,23,12,6,9,25,27,15,8],0,13,0.4375],
+[1013932358,[0,0,3,5,7,7,10,12,14,16,18,20,22,24,26,28],[1,2,4,6,8,9,11,13,15,17,19,21,23,25,27,29],[38,42,1,14,24,12,23,50,16,35,19,49,4,39,9,45,29,6,40,15,53,8,48,41,3,32,30,17,28,27],[0,2,5,7,11,13,18,21,22,25,33,34,36,37,43,47,52],"010000000000010000010002100001",[23,14],[21,51,26,10,14,46,16,8,5,29,18,9,12,40,2,26,11,20,23,49,7,41],0,17,0.5],
+[1011831909,[0,1,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30],[13,33,0,4,47,30,2,27,50,6,1,18,32,41,22,26,11,7,12,15,43,28,42,29,51,35,38,34,19,39,14],[3,5,9,10,17,20,21,23,24,25,31,36,40,44,45,49,52],"0000000000001010000010000210100",[25,16],[7,37,30,46,19,48,22,27,6,42,4,2,24,16,18,14,15,15,10,12,27,26,25,51],0,16,0.5625],
+[1014447099,[0,0,3,5,7,8,10,12,14,16,16,19,21,23,25,27,29],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30],[35,18,24,49,6,29,44,19,12,46,15,42,21,4,45,13,36,14,16,53,28,30,47,17,3,50,33,9,11,20,38],[1,2,5,10,22,25,27,31,34,37,39,40,41,43,48,51,52],"0000010101120000000100000010000",[11,16],[16,7,22,36,2,23,1,47,15,32,3,13,23,0,6,17,12,8,29,49,25,21,11,26],0,15,0.6875],
+[1011606613,[0,1,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29,31],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32],[3,31,40,33,52,44,15,21,26,24,43,22,47,1,23,45,9,13,25,29,50,8,39,20,51,46,32,0,37,41,28,11,27],[2,4,6,7,10,12,14,16,19,30,34,35,36,42,49,53],"001100000000100001000000012020100",[26,17,28,17],[22,5,6,48,15,17,23,45,13,39,9,20,20,15,11,38,0,24,32,22,4,27,26,52,28,1],0,19,0.625],
+[1012338473,[0,1,3,5,7,8,10,12,14,16,16,19,21,23,25,27,29,31,33],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34],[29,3,12,23,50,44,41,37,34,14,33,4,0,10,26,51,30,53,45,42,2,48,47,9,5,22,24,39,15,36,28,20,52,6,49],[1,7,11,13,16,18,19,21,27,31,32,35,38,46],"00000000010000010020010011021000100",[18,18,27,18],[16,40,30,30,4,17,26,28,6,43,12,41,33,50,8,24,19,0,22,42,0,6,10,8,27,47,18,33],0,19,0.8125],
+[1011143458,[0,1,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34],[0,23,35,11,48,51,31,16,7,18,50,30,28,42,41,19,34,45,53,9,36,49,40,1,52,12,13,2,4,5,17,10,25,8,3],[14,15,20,21,24,26,27,29,37,38,39,43,44,46,47],"00100010000010010002020000110000001",[19,17,21,17],[14,22,31,6,0,10,17,41,22,45,32,0,25,25,23,33,4,12,3,1,13,40,19,48,21,32],0,13,0.875],
+[1013234233,[0,0,3,5,7,7,10,12,14,16,17,19,21,23,25,27,29,31,33,35],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36],[22,29,13,2,31,5,7,12,4,11,26,28,49,33,23,1,32,47,14,24,20,37,6,39,42,21,10,30,9,15,0,19,25,53,34,51,36],[3,8,16,17,18,27,38,40,41,44,46,48,52],"0000000010001001000012110000000011200",[21,19,34,19],[3,45,7,2,13,50,18,35,27,14,5,12,31,33,36,43,28,19,25,9,2,21,5,13,21,12,3,37,34,45],0,19,0.9375],
+[1013673885,[0,0,3,5,7,7,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[45,43,37,4,23,40,50,25,24,14,33,21,47,6,11,0,42,38,3,5,19,20,28,26,13,12,9,29,53,18,30,2,17,15,7,8,39,35,46],[1,10,16,22,31,32,36,41,44,49,52],"010210000010010000020100000100000100001",[3,20,19,20],[28,34,18,51,12,3,35,47,22,27,6,28,2,50,8,37,26,24,36,53,0,48,15,9,9,45,32,0,3,8,19,39],0,16,1],
+[1014163534,[0,0,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[14,18,11,37,33,8,1,35,19,43,28,25,38,26,2,31,17,5,10,40,29,36,51,12,9,13,47,46,34,23,0,45,20,16,7,49,4,30,52],[3,15,21,22,24,39,41,42,48,50,53],"000000001100210100001000001000000210010",[12,20,33,20],[36,44,14,32,2,6,23,4,31,12,28,45,25,34,30,11,19,2,32,13,11,20,38,25,21,52,12,36,25,40,33,0],0,18,0.9375],
+[1012163700,[0,1,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[34,19,51,26,24,20,40,0,10,37,11,23,4,15,42,47,25,33,50,9,12,17,52,8,29,35,28,32,21,6,18,36,13,22,38,31,3,7,2],[1,14,16,27,30,39,43,45,48,49,53],"102010000010001010100000000021000000010",[2,20,28,20],[20,5,15,44,24,12,26,47,7,29,6,28,30,0,21,40,33,46,31,18,9,17,36,36,12,22,34,41,28,37,2,3],0,16,1],
+[1012572899,[0,1,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[14,34,50,4,9,17,45,48,13,33,26,41,32,23,8,40,30,19,25,20,11,7,52,15,53,6,43,10,2,31,18,22,24,39,1,46,38,16,44],[0,3,12,27,28,35,37,42,47,49,51],"100100000000100010021000000120000001001",[19,20,28,20],[32,5,10,29,13,26,6,23,37,45,2,16,21,50,7,7,25,48,30,36,9,18,14,33,24,8,32,53,19,5,28,21],0,19,0.875],
+[1014663678,[0,0,3,5,7,7,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[8,36,25,27,40,12,32,38,47,53,10,18,45,49,6,15,41,26,28,20,7,9,11,50,48,44,42,13,21,3,30,31,2,51,37,39,5,29,52],[0,1,4,14,17,19,22,24,33,43,46],"000100000010012100100000101000100000020",[14,20,37,19],[5,35,19,12,16,34,1,20,32,41,17,23,33,26,11,2,29,18,35,3,12,51,4,16,31,39,37,45,0,36,14,8],0,16,1],
+[1010906966,[0,1,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[34,45,12,27,52,29,7,50,38,40,17,3,53,8,41,19,42,25,15,4,13,9,2,26,21,23,44,37,36,0,46,6,28,22,11,51,32,47,30],[1,5,14,18,20,24,31,33,35,39,49],"200100000000200110100001000011000010000",[0,19,12,19],[26,16,9,48,13,40,30,8,38,46,20,10,14,13,31,41,27,30,2,44,5,6,26,29,10,16,35,37,0,51,12,34],0,18,0.9375],
+[1013074335,[0,0,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[16,5,34,4,13,40,0,37,27,39,12,2,36,52,31,29,14,43,45,24,47,1,9,15,30,46,41,3,35,38,17,53,10,28,6,19,21,7,51],[8,11,18,20,22,23,32,33,44,49,50],"001001000010010100000011001020000000020",[28,19,37,19],[30,42,18,48,12,45,24,25,38,26,36,30,16,51,21,14,33,1,6,28,32,21,14,17,31,31,20,36,37,10,28,7],0,16,0.8125],
+[1014430457,[0,0,3,5,7,8,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[39,12,29,13,1,20,28,36,38,15,5,9,8,40,24,50,31,22,3,51,35,7,52,27,6,33,53,45,17,26,48,14,21,11,23,41,42,30,49],[0,2,4,16,19,25,32,34,37,43,47],"000001010000002101101000000000000100201",[14,17,36,17],[37,44,30,18,29,30,1,48,16,10,22,12,35,52,24,26,4,31,25,41,13,6,10,1,27,5,19,40,9,33,14,45,36,46],0,17,1],
+[1011273734,[0,1,3,5,7,8,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[50,16,3,12,35,24,17,4,33,0,1,51,49,39,13,19,28,8,52,18,22,38,47,2,21,6,34,29,41,11,14,45,25,48,9,10,5,43,53],[7,15,20,23,26,30,31,32,36,44,46],"001000000000010000010021001102100001000",[22,20,29,20],[20,27,28,22,25,41,6,42,15,6,38,19,18,40,3,17,9,53,37,12,7,52,0,4,34,37,32,50,17,9,11,8,29,0,22,25],0,18,1],
+[1012321839,[0,1,3,5,7,7,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[29,31,15,20,36,21,12,4,1,24,23,25,49,40,6,37,42,50,52,7,34,43,53,22,30,33,16,3,47,28,18,46,17,10,0,45,8,11,48],[2,9,13,19,26,27,32,35,39,44,51],"001011200000011000110100000000200000000",[6,20,30,20],[22,38,11,41,3,25,9,20,20,24,27,34,0,14,24,29,34,5,35,30,32,53,16,45,26,42,15,3,38,16,30,37,6,17],0,17,0.875],
+[1011604562,[0,0,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[51,46,37,19,29,20,36,3,11,22,31,42,50,34,21,52,33,41,49,14,27,44,30,2,43,32,4,18,40,35,25,0,12,39,7,45,53,48,38],[1,5,6,9,10,13,15,16,24,28,47],"001000000101000000010010020002001000110",[25,20,29,20],[4,8,27,29,12,23,6,18,38,36,34,26,5,7,23,50,18,20,30,38,10,49,17,17,35,41,14,25,15,45,29,31,25,2],0,17,1],
+[1013163754,[0,1,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[12,35,52,21,2,31,18,23,33,14,16,50,53,4,5,26,39,32,20,6,49,24,51,37,46,29,48,28,42,47,15,38,27,9,0,40,11,30,25],[1,8,10,13,17,19,22,34,36,41,43],"001101000001200101012000000000001000000",[12,20,20,20],[10,45,8,16,22,44,0,33,35,12,33,7,26,9,21,40,38,24,23,51,18,48,9,3,31,14,36,25,27,38,29,28,14,37,20,20,12,11],0,19,0.875],
+[1012713140,[0,0,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[52,9,47,8,42,2,31,27,19,28,49,0,29,10,43,33,26,36,21,44,24,4,18,14,1,51,30,23,3,53,45,22,5,46,17,7,16,15,11],[6,12,13,20,32,34,35,38,41,48,50],"001100000000001010000002001001000100120",[23,20,37,18],[34,39,20,37,12,17,24,29,18,24,4,21,7,25,9,27,11,42,1,40,0,28,35,9,25,1,15,51,5,33,32,2,21,0,37,4,23,15],0,19,1],
+[1014378583,[0,1,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[28,36,26,30,27,49,22,10,42,25,50,16,39,8,6,15,47,13,29,44,53,31,11,38,4,45,48,5,14,35,34,23,33,17,46,7,2,12,41],[0,3,9,18,19,21,24,32,43,51,52],"001000000101000000001010102100200000001",[26,20,30,18],[18,20,15,1,10,15,13,50,23,8,37,29,6,38,16,22,19,40,3,12,31,44,7,30,21,23,34,10,30,47,1,37,26,34],0,17,1],
+[1011649496,[0,1,3,5,7,8,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[29,45,11,1,19,31,21,23,30,22,38,0,36,43,28,20,24,27,35,9,50,53,12,32,39,42,51,8,5,14,3,37,18,52,46,33,4,48,47],[2,6,7,10,13,17,25,26,40,44,49],"000101000000011000000020100200101000010",[22,20,27,20],[15,16,6,20,36,41,20,4,18,34,2,35,10,15,16,50,8,11,11,21,26,24,34,51,28,0,12,30,38,36,17,38,35,46,22,47,27,12],0,19,1],
+[1013446011,[0,1,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[24,15,48,41,3,43,53,0,40,12,45,31,7,29,25,44,14,21,22,27,46,5,8,16,28,32,47,34,50,36,30,33,6,2,35,18,17,49,11],[1,4,13,19,20,23,26,38,42,51,52],"100010001201000001000000020001010100000",[9,20,25,20],[28,39,22,10,5,50,24,8,26,43,32,28,2,6,14,37,3,9,19,41,10,27,16,25,36,14,12,17,34,7,7,45,38,47,25,48,9,32],0,19,1],
+[1014145366,[0,1,3,5,7,8,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[18,49,6,4,16,40,41,5,14,43,32,19,25,52,15,42,23,44,34,46,17,33,36,7,2,22,38,27,35,51,28,3,37,29,13,12,11,10,8],[0,1,9,20,21,26,30,39,45,47,48],"001200110000000100010001000000000000121",[3,19,37,19],[14,31,5,53,33,24,22,29,34,36,30,50,1,13,26,28,11,38,12,15,20,49,9,19,16,40,13,25,21,17,31,33,35,23,10,43,3,32,37,4],0,20,1],
+[1014059063,[0,0,3,5,7,7,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[4,38,8,5,16,45,17,51,46,44,34,24,10,15,43,18,47,20,19,52,21,31,41,39,53,48,11,35,9,7,30,12,14,33,0,1,3,6,26],[2,22,23,25,27,28,29,32,36,40,49],"001000100000100000000011200002010100001",[24,20,29,18],[19,42,21,52,14,31,26,50,34,11,20,37,0,21,27,4,5,35,11,45,32,24,37,14,30,6,16,0,29,13,17,7,24,43],0,17,1],
+[1012037252,[0,1,3,5,7,7,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[2,16,44,35,28,17,52,50,24,40,27,12,0,33,47,14,1,7,10,39,48,34,23,4,36,19,42,41,26,6,21,49,31,29,32,51,8,45,38],[3,5,9,11,13,15,25,30,37,46,53],"100020000001000100000010100001000210010",[4,20,33,20],[23,20,14,18,2,4,32,44,16,22,27,31,8,47,26,24,38,41,12,42,30,1,10,0,13,38,5,27,19,43,6,33,36,52,33,21,4,39],0,19,0.8125],
+[1014359722,[0,1,3,5,7,7,10,12,14,16,17,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[13,8,51,18,6,52,21,19,46,9,31,15,7,39,3,24,20,27,12,38,25,23,0,30,44,36,35,4,43,16,29,40,17,42,49,41,22,33,50],[1,2,5,10,14,26,32,34,47,48,53],"100020001000201000001000000000001101001",[4,20,12,20],[24,37,31,28,27,40,5,11,28,45,26,44,37,43,36,52,16,22,9,33,18,20,22,35,2,12,15,0,30,4,7,29,10,24,12,51,4,9],0,19,1],
+[1011728694,[0,1,3,5,7,8,10,12,14,16,16,19,21,23,25,27,29,31,33,35,37],[1,2,4,6,8,9,11,13,15,17,18,20,22,24,26,28,30,32,34,36,38],[0,13,46,50,31,43,28,25,14,18,5,17,38,4,9,44,12,10,30,36,34,1,35,2,19,41,45,24,8,22,37,42,51,47,40,11,48,20,39],[6,7,15,16,23,27,29,32,33,49,52],"100100000001200001000102010000010000100",[12,19,23,20],[22,3,16,21,28,12,2,8,19,46,26,53,10,35,5,45,35,43,32,36,30,11,18,5,14,26,8,37,33,51,12,14,23,38],0,17,1]];
 const BAKE_ARC=[
 [[2654459535,[0,2,4,6],[1,3,5,7],[13,12,4,17,16,1,2,8],[6,14,15,19],"00000000",[],[2,3,4,0],1,3,0],
  [1013928000,[0,2,4,6],[1,3,5,7],[11,5,15,2,7,8,4,9],[3,12,14,19],"00000000",[],[0,0,4,13],1,3,0],
@@ -284,7 +336,7 @@ const BAKE_ARC=[
  [3042444016,[0,0,3,5,7,9,11,13],[1,2,4,6,8,10,12,14],[23,1,24,5,7,28,3,13,15,21,4,10,27,2,20],[6,8,9,11,12,14,16,17,22,25,29],"001200100000010",[3,7],[10,26,14,4,7,20,5,19,3,13],0,7,0.4375],
  [1402017210,[0,0,3,5,7,9,11,13],[1,2,4,6,8,10,12,14],[20,17,2,21,4,5,28,24,25,3,26,15,23,9,0],[6,7,8,10,11,12,13,16,19,22,29],"000000000120101",[10,3],[0,14,2,18,4,20,5,27,10,2],1,7,0],
  [4056243513,[0,0,3,5,7,9,11,13],[1,2,4,6,8,10,12,14],[11,9,2,19,6,3,20,7,23,0,28,15,22,4,25],[5,8,13,14,16,17,18,21,24,27,29],"000000100000112",[14,3],[0,1,3,12,5,10,14,3],1,7,0.125]]];
-function unbake(L,e){const[seed,ra,rb,pos,dead,lk,keys,sl,exact,k,gs]=e,pm=params(L),[px,py]=pegs(rng32(seed),pm),NP=px.length,np=pos.length,n=ra.length;
+function unbake(L,e,big){const[seed,ra,rb,pos,dead,lk,keys,sl,exact,k,gs]=e,pm=params(L,big),[px,py]=pegs(rng32(seed),pm),NP=px.length,np=pos.length,n=ra.length;
  const alive=new Array(NP).fill(true);for(const d of dead)alive[d]=false;const occ=new Array(NP).fill(-1);pos.forEach((g,p)=>occ[g]=p);
  const pr=[];for(let p=0;p<np;p++){pr.push([]);for(let r=0;r<n;r++)if(ra[r]===p||rb[r]===p)pr[p].push(r)}
  const key=pos.map(()=>-1);for(let i=0;i<keys.length;i+=2)key[keys[i]]=keys[i+1];
@@ -292,6 +344,10 @@ function unbake(L,e){const[seed,ra,rb,pos,dead,lk,keys,sl,exact,k,gs]=e,pm=param
  const P={n,np,px,py,alive,ra,rb,pos,occ,pr,nring:pr.reduce((a,q)=>a+q.length-1,0),lock:[...lk].map(Number),key,open:pos.map(()=>0)};
  P.sol=sol;P.min=sol.length;P.exact=!!exact;P.k=k;P.cap=capOf(L,P.min);P.start=cnt(adjOf(P));P.gs=gs;P.seed=seed;return P}
 function baked(L,base){const e=!base?BAKE[L-1]:base>=1&&base<=8&&BAKE_ARC[L-3]?BAKE_ARC[L-3][base-1]:null;return e?unbake(L,e):null}
+/* Big levels 1-40 are baked offline (BAKE_BIG); past 40 they cycle through the top-tier layouts of levels 21-40 (same dials), since a fresh search takes seconds */
+function pickBig(L,J){{const e=BAKE_BIG[L<=40?L-1:20+(L-41)%20];if(e)return unbake(L,e,true)}
+ let best=null,bs=-1e9;for(let j=0;j<(J||3)+6;j++){const P=build(L,seedBig(L,j),budOf(L),true);if(!P)continue;const sc=scoreBig(L,P);if(sc>bs){bs=sc;best=P}if(best&&j>=(J||3)-1)break}
+ return best}
 function pick(L,base=0){{const b=baked(L,base);if(b)return b}
  if(!base&&SEEDJ[L-1]>=0){const P=build(L,seedOf(L,SEEDJ[L-1],0),budOf(L));if(P)return P}
  const J=L>=13?8:L>=5?12:4;let best=null,bs=-1e9;
@@ -357,11 +413,12 @@ const ICON={undo:'<path d="M9 7L4.5 11.5 9 16" fill="none" stroke="currentColor"
  hint:'<path d="M12 3a6.5 6.5 0 0 0-3.8 11.8V17h7.6v-2.2A6.5 6.5 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M9.5 20.5h5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'};
 
 const Game={
- _t:{build,pick,baked,score,seedOf,budOf,stuckRate,gTarget,capOf,solve,greedy,greedyStep,cloneP,adjOf,cnt,doMove,legal,movable,refreshOpen,rowUpd,params,rng32},
- bestLine(){const m=store.get('knotStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level+2,13):store.get('knotLevel',1);this.seed=arc?1+(Math.random()*8|0):0;this.cache=null;this.setup()},
+ _t:{build,pick,pickBig,paramsBig,scoreBig,seedBig,unbake,BAKE_BIG,baked,score,seedOf,budOf,stuckRate,gTarget,capOf,solve,greedy,greedyStep,cloneP,adjOf,cnt,doMove,legal,movable,refreshOpen,rowUpd,params,rng32},
+ bestLine(){let n=0;for(const sk of['knotStars','knotStarsBig']){const m=store.get(sk,{});for(const k in m)n+=m[k]}return n?'★ '+n:''},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lvk=this.big&&AP.lvKey?AP.lvKey('knot'):'knotLevel';this.level=arc?Math.min(arc.level+2,13):store.get(this.lvk,1);this.seed=arc?1+(Math.random()*8|0):0;this.cache=null;this.setup()},
  setup(){const L=this.level;
-  if(!this.cache||this.cache.L!==L)this.cache={L,P:pick(L,this.seed),cols:shuffle(RCOL.slice())};
+  if(!this.cache||this.cache.L!==L||this.cache.big!==this.big)this.cache={L,big:this.big,P:this.big?pickBig(L):pick(L,this.seed),cols:shuffle(RCOL.slice())};
+  this.ps=this.big?.86:1;this.rw=this.big?7.2:8.6;
   const P=this.P=cloneP(this.cache.P),cols=this.cache.cols;
   this.A=adjOf(P);refreshOpen(P,this.A);
   Object.assign(this,{t:0,wonLv:0,over:false,winT:0,loseT:0,moves:0,hist:[],drag:null,sel:-1,hint:null,idle:0,shake:0,bump:0,nfree:0,uses:{undo:3,hint:2}});
@@ -433,7 +490,7 @@ const Game={
  findHint(){const P=this.P,h=this.hist,S0=P.sol;
   /* still on the known solution: give its next step */
   if(h.length<S0.length&&h.every((m,i)=>m.p===S0[i][0]&&m.to===S0[i][1])){const m=S0[h.length];if(movable(P,m[0])&&P.occ[m[1]]<0&&legal(P,m[0],m[1]))return m}
-  const left=P.cap?P.cap-this.moves:P.min+4,r=solve(cloneP(P),Math.max(1,left),P.n>7?30000:60000);
+  const left=P.cap?P.cap-this.moves:P.min+4,r=this.big?solve(cloneP(P),Math.min(3,Math.max(1,left)),1500,true):solve(cloneP(P),Math.max(1,left),P.n>7?30000:60000);
   if(r.sol&&r.sol.length)return r.sol[0];
   return greedyStep(cloneP(P),this.A.slice(),Math.random)},
  useHint(){if(this.over||this.winT||this.loseT||this.uses.hint<=0)return;const m=this.findHint();
@@ -450,7 +507,7 @@ const Game={
   if(this.tip){const tp=this.tip;tp.t+=dt;if(tp.out){tp.out+=dt;if(tp.out>.4)this.tip=null}else if(tp.rope>=0&&this.ropes[tp.rope].glow<.7)this.ropes[tp.rope].glow=1.3}
   this.layout(dt);this.fx.update(dt);this.fxS.update(dt);
   const c=cnt(this.A),shown=this.drag&&this.drag.moved?this.liveN:c,left=P.cap?P.cap-this.moves:-1;
-  setSub(`Level ${this.wonLv||this.level}`);setPill(P.cap?`${left} ${left===1?'move':'moves'} left`:'Free play',P.cap&&left<=2);
+  setSub(`${this.big?'Big · ':''}Level ${this.wonLv||this.level}`);setPill(P.cap?`${left} ${left===1?'move':'moves'} left`:'Free play',P.cap&&left<=2);
   if(this.over)return;
   if(this.winT){const w0=this.winT;this.winT+=dt;
    this.ropes.forEach((r,i)=>{const u=clamp((this.winT-.55-i*.07)/.32,0,1);r.ret=u;if(u>=1&&!r.done){r.done=true;const a=pl[P.ra[i]];this.fx.burst(a.x,a.y,[r.col,shade(r.col,.4),'#fff'],10,150);this.fx.ring(a.x,a.y,12,'#fff');sfx.pop(i)}});
@@ -463,20 +520,22 @@ const Game={
  },
  lose(){this.over=true;sfx.lose();this.shake=.4;const c=cnt(this.A);
   if(this.arc){AP.arcade.end(false);return}
-  modal({title:'Out of moves',text:`Still ${c} ${c===1?'crossing':'crossings'} in the tangle. It can be done in ${this.P.min} ${this.P.min===1?'move':'moves'}.`,btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
+  modal({title:'Out of moves',text:`Still ${c} ${c===1?'crossing':'crossings'} in the tangle. It can be done in ${this.P.min} ${this.P.min===1?'move':'moves'}${this.big?' (a hint shows the way)':''}.`,btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  win(){this.over=true;const P=this.P,st=this.moves<=P.min?3:this.moves<=P.min+2?2:1;
   if(this.arc){AP.arcade.end(true,70+st*40);return}
-  const m=store.get('knotStars',{});m[this.level]=Math.max(st,m[this.level]||0);store.set('knotStars',m);
-  const lv=this.wonLv=this.level;this.level++;store.set('knotLevel',this.level);
-  modal({title:'Untangled!',stars:st,text:`${P.n} ropes freed in ${this.moves} ${this.moves===1?'move':'moves'}${this.moves<=P.min?', as few as possible.':`. The fewest possible was ${P.min}.`}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
+  const sk=this.big?'knotStarsBig':'knotStars',m=store.get(sk,{});m[this.level]=Math.max(st,m[this.level]||0);store.set(sk,m);
+  const lv=this.wonLv=this.level;this.level++;store.set(this.lvk,this.level);
+  const best=this.big&&!P.exact?(this.moves<=P.min?', matching the best known answer.':`. The best known answer is ${P.min}.`):this.moves<=P.min?', as few as possible.':`. The fewest possible was ${P.min}.`;
+  modal({title:'Untangled!',stars:st,text:`${P.n} ropes freed in ${this.moves} ${this.moves===1?'move':'moves'}${best}`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  draw(g){const t=this.t,P=this.P,pl=this.plugs,d=this.drag&&this.drag.moved?this.drag:null;
   blit(g,bg(),0,0);
   /* status shelf: crossings, a pip per rope, moves */
   {const c=d?this.liveN:cnt(this.A),b=1+Math.max(0,this.bump)*.25;
    label(g,'CROSSINGS',70,79,10,'#8fa6c8','',0);g.save();g.translate(70,103);g.scale(b,b);label(g,c?String(c):'0',0,0,30,c?'#ff7a8a':'#7ef0a5','#0e1626',5);g.restore();
    label(g,'MOVES LEFT',330,79,10,'#8fa6c8','',0);const left=P.cap?P.cap-this.moves:-1;label(g,P.cap?String(left):'∞',330,103,30,P.cap&&left<=2?'#ffb03b':'#fff','#0e1626',5);
-   const n=P.n,w=Math.min(17,150/n),x0=200-(n-1)*w/2;
-   for(let i=0;i<n;i++){const r=this.ropes[i],x=x0+i*w,f=this.live[i]===0;g.fillStyle='#0e1626';dot(g,x,96,6.4);g.fillStyle=f?r.col:shade(r.col,-.55);dot(g,x,96,4.8);if(f){g.strokeStyle='rgba(255,255,255,.9)';g.lineWidth=1.5;g.beginPath();g.arc(x,96,6.4,0,TAU);g.stroke()}}
+   const n=P.n,w=Math.min(17,(this.big?190:150)/n),x0=200-(n-1)*w/2;
+   const pr=Math.min(6.4,w*.46);
+   for(let i=0;i<n;i++){const r=this.ropes[i],x=x0+i*w,f=this.live[i]===0;g.fillStyle='#0e1626';dot(g,x,96,pr);g.fillStyle=f?r.col:shade(r.col,-.55);dot(g,x,96,pr*.75);if(f){g.strokeStyle='rgba(255,255,255,.9)';g.lineWidth=1.5;g.beginPath();g.arc(x,96,pr,0,TAU);g.stroke()}}
    label(g,'ROPES FREE',200,79,10,'#8fa6c8','',0)}
   g.save();if(this.shake>0)g.translate(Math.sin(t*70)*this.shake*8,0);
   /* peg holes */
@@ -489,9 +548,9 @@ const Game={
   const win=this.winT>0;
   for(const i of ord){const r=this.ropes[i],f=this.live[i]===0;let n=NS+1;if(r.ret>0)n=Math.round((NS+1)*(1-smooth(r.ret)));
    const ap=Math.min(pl[P.ra[i]].ap,pl[P.rb[i]].ap);if(ap<=0)continue;g.globalAlpha=clamp(ap*2,0,1);
-   drawRope(g,r.pts,n,r.col,8.6,Math.max(r.glow,f?(win?.9:.34+.12*Math.sin(t*3+i)):0),!f);g.globalAlpha=1}
+   drawRope(g,r.pts,n,r.col,this.rw,Math.max(r.glow,f?(win?.9:.34+.12*Math.sin(t*3+i)):0),!f);g.globalAlpha=1}
   /* crossings */
-  if(!win){const ms=this.marks.length>9?.78:1;for(const m of this.marks){const pu=.5+.5*Math.sin(t*6+m[0]*.05);g.save();g.translate(m[0],m[1]);g.scale(ms,ms);const x=0,y=0;g.fillStyle='rgba(255,60,80,.25)';dot(g,x,y,12+pu*4);g.fillStyle='#2b1d3a';dot(g,x,y+.8,8.6);g.fillStyle='#fff';dot(g,x,y,7.8);g.fillStyle='#f0364f';dot(g,x,y,6.3);g.strokeStyle='#fff';g.lineWidth=2.1;g.lineCap='round';g.beginPath();g.moveTo(x-2.6,y-2.6);g.lineTo(x+2.6,y+2.6);g.moveTo(x+2.6,y-2.6);g.lineTo(x-2.6,y+2.6);g.stroke();g.restore()}}
+  if(!win){const ms=(this.marks.length>9?.78:1)*(this.big?.86:1);for(const m of this.marks){const pu=.5+.5*Math.sin(t*6+m[0]*.05);g.save();g.translate(m[0],m[1]);g.scale(ms,ms);const x=0,y=0;g.fillStyle='rgba(255,60,80,.25)';dot(g,x,y,12+pu*4);g.fillStyle='#2b1d3a';dot(g,x,y+.8,8.6);g.fillStyle='#fff';dot(g,x,y,7.8);g.fillStyle='#f0364f';dot(g,x,y,6.3);g.strokeStyle='#fff';g.lineWidth=2.1;g.lineCap='round';g.beginPath();g.moveTo(x-2.6,y-2.6);g.lineTo(x+2.6,y+2.6);g.moveTo(x+2.6,y-2.6);g.lineTo(x-2.6,y+2.6);g.stroke();g.restore()}}
   /* plugs */
   const drawPlug=p=>{const q=pl[p];if(q.ap<=0)return;const i=P.pr[p][0],r=this.ropes[i];
    let x=q.x,y=q.y,sc=(q.ap>=1?1:eob(clamp(q.ap,0,1)))*(1+Math.max(0,q.pop)*.22*Math.sin(Math.max(0,q.pop)*Math.PI));
@@ -499,7 +558,7 @@ const Game={
     let rm=0;for(const j of P.pr[p])rm=Math.max(rm,1-this.ropes[j].ret);if(rm<=0)return;if(rm<.25)sc*=rm/.25}
    if(q.wig>0)x+=Math.sin(q.wig*22)*q.wig*4;
    if(this.sel===p){g.strokeStyle='rgba(255,255,255,.95)';g.lineWidth=3;g.beginPath();g.arc(x,y,16+Math.sin(t*8),0,TAU);g.stroke()}
-   const kd=this.kind(p);plugDraw(g,x,y,r.col,sc*(1+q.lift*.02),q.lift,kd,kd===2?this.ropes[P.key[p]].col:null)};
+   const kd=this.kind(p);plugDraw(g,x,y,r.col,sc*this.ps*(1+q.lift*.02),q.lift,kd,kd===2?this.ropes[P.key[p]].col:null)};
   for(let p=0;p<P.np;p++)if(!d||d.p!==p)drawPlug(p);if(d)drawPlug(d.p);
   /* hint: pulse the plug and the hole, with a dashed path between */
   if(this.hint&&!win){const h=this.hint,q=pl[h.p],hx=P.px[h.peg],hy=P.py[h.peg],pu=.5+.5*Math.sin(h.t*7);
@@ -539,5 +598,5 @@ const Game={
   if(u>.1&&u<.5){const pr=u<.18||u>.4?0:1;hand(g,mvx+2,mvy+2,pr)}
  }
 };
-AP.register('knot',Game,{title:'Knot Now',blurb:'Coloured ropes are plugged into a pegboard in one big tangle. Drag a plug to any free hole and its rope follows. Clear every crossing before the moves run out; padlocks, brass rings and chained plugs get in the way.'});
+AP.register('knot',Game,{big:true,title:'Knot Now',blurb:'Coloured ropes are plugged into a pegboard in one big tangle. Drag a plug to any free hole and its rope follows. Clear every crossing before the moves run out; padlocks, brass rings and chained plugs get in the way.'});
 })();

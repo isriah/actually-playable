@@ -73,6 +73,21 @@ const Lg=(()=>{
   dm: [9,9,9,9,9,9,9,8,4.5,3,3,2.8,2.6,2.5,2.3,2.2,2.1,2,2,2],
   spm:[3.4,3.3,3.2,3.1,3.0,2.8,2.6,2.45,2.3,2.18,2.12,2.06,2.03,2.0,1.98,1.96,1.94,1.92,1.9,1.9],
   pad:[14,14,14,14,13,12,10,8,6,4,3,2,1,0,0,0,0,0,0,0]};
+ /* Big board: the same dials for a wall about twice as large (more shelves, rows, held-back crates and ? crates, a second shutter), tuned with the bots so each level number plays like the Small one, only longer. lock2 = matches to open a second shutter */
+ const TUNE_B={
+  S:  [6,7,8,9,9,11,12,13,14,15,16,17,17,18,19,20,21,22,23,24],
+  T:  [3,4,5,5,6,7,8,8,9,9,10,10,11,11,12,12,12,12,12,12],
+  D:  [13,15,17,19,22,28,33,35,39,42,46,48,51,55,57,62,64,68,72,72],
+  Ef: [7,7,6,6,6,6,5,6,6,6,6,7,7,7,8,8,8,8,8,8],
+  lock:[0,0,0,0,0,0,2,2,2,3,3,3,3,4,4,4,4,5,5,5],
+  lock2:[0,0,0,0,0,0,0,0,0,6,6,6,7,8,8,8,9,10,10,10],
+  mys:[0,0,0,0,0,0,0,0,2,4,4,6,8,8,10,12,14,16,18,20],
+  tries:[1,1,1,2,2,2,3,3,3,4,4,4,5,5,5,6,6,7,7,8],
+  eff:[4,4,4,4,4,4,4,4,5,6,7,8,9,10,11,12,13,14,14,14],
+  dq: [0,0,0,0,0,0,0,2,2,3,3,4,5,5,6,6,7,8,8,9],
+  dm: [9,9,9,9,9,9,9,8,4.5,3,3,2.8,2.6,2.5,2.3,2.2,2.1,2,2,2],
+  spm:[3.4,3.3,3.2,3.1,3.0,2.8,2.6,2.45,2.3,2.18,2.12,2.06,2.03,2.0,1.98,1.96,1.94,1.92,1.9,1.9],
+  pad:[20,20,20,20,19,18,15,12,9,6,5,3,2,0,0,0,0,0,0,0]};
  /* walls baked offline in node for levels 1..24: [seed, clock seconds, solver moves]; each one proved solvable with its deliveries and picked so the careful bot's win rate climbs smoothly. sig must match TUNE or the game falls back to generating fresh walls */
  /*BAKE*/const BAKE={sig:984166416,lv:{
   1:[[100003,38,7],[107922,41,8],[115841,34,6],[123760,41,8],[131679,48,10],[139598,38,7]],
@@ -99,12 +114,39 @@ const Lg=(()=>{
   22:[[3831380,152,81],[3237455,154,82],[3942246,145,77],[2405960,156,83],[3213698,158,84],[3775947,152,81]],
   23:[[2410935,159,85],[4058087,157,84],[2355502,159,85],[3844274,163,87],[2490125,165,88],[2846480,153,82]],
   24:[[2661399,158,85],[2685156,153,82],[3049430,147,79],[3405785,149,80],[3247405,142,76],[2883131,160,86]]}};/*END*/
- function params(L){const i=Math.min(L,20)-1,o={};for(const k in TUNE)o[k]=TUNE[k][i];
+ /* Big walls baked the same way: each proved solvable by the solver and picked so the bots win it about as often as the Small walls of the same level */
+ /*BAKEB*/const BAKE_B={sig:-1076530712,lv:{
+  1:[[500100003,71,15],[500107922,78,17],[500115841,81,18],[500123760,74,16],[500131679,64,13],[500139598,64,13]],
+  2:[[500200006,76,17],[500207925,83,19],[500215844,86,20],[500223763,89,21],[500231682,76,17],[500239601,83,19]],
+  3:[[500347523,94,23],[500300009,110,28],[500339604,106,27],[500315847,100,25],[500323766,97,24],[500331685,94,23]],
+  4:[[500487121,110,29],[500439607,113,30],[500447526,101,26],[500455445,107,28],[500400012,125,34],[500407931,113,30]],
+  5:[[500500015,124,35],[500515853,118,33],[500523772,133,38],[500531691,118,33],[500539610,133,38],[500547529,118,33]],
+  6:[[500600018,155,49],[500615856,155,49],[500623775,144,45],[500631694,152,48],[500639613,133,41],[500647532,152,48]],
+  7:[[500802968,155,54],[500771292,161,56],[500787130,163,57],[500795049,163,57],[500700021,163,57],[500707940,158,55]],
+  8:[[500815862,164,62],[500879214,164,62],[500895052,159,60],[500800024,164,62],[500831700,164,62],[500839619,169,64]],
+  9:[[500900027,175,72],[500963379,172,71],[500923784,175,72],[500931703,191,79],[500955460,177,73],[500947541,163,67]],
+  10:[[501007949,183,81],[501063382,172,76],[501000030,183,81],[501071301,185,82],[501023787,183,81],[501095058,187,83]],
+  11:[[501131709,187,86],[501195061,192,88],[501139628,185,85],[501100033,187,86],[501115871,189,87],[501123790,189,87]],
+  12:[[501239631,195,93],[501207955,186,89],[501295064,193,92],[501287145,201,96],[501255469,201,96],[501302983,193,92]],
+  13:[[501402986,207,101],[501315877,197,96],[501323796,195,95],[501355472,209,102],[501426743,211,103],[501307958,211,103]],
+  14:[[501502989,214,107],[501550503,208,104],[501447556,216,108],[501495070,212,106],[501439637,208,104],[501534665,208,104]],
+  15:[[501523802,222,112],[501587154,224,113],[501610911,228,115],[501539640,222,112],[501563397,224,113],[501515883,230,116]],
+  16:[[501631724,227,116],[501663400,235,120],[501671319,237,121],[501655481,237,121],[501718833,237,121],[501615886,235,120]],
+  17:[[501826755,248,128],[501715889,246,127],[501787160,235,121],[501802998,244,126],[501731727,252,130],[501747565,239,123]],
+  18:[[501903001,252,131],[501855487,259,135],[501934677,257,134],[501800054,269,140],[501974272,259,135],[501926758,253,132]],
+  19:[[501915895,281,148],[501947571,270,142],[501971328,270,142],[501987166,262,138],[502018842,268,141],[502026761,276,145]],
+  20:[[502000060,272,143],[502031736,277,146],[502039655,287,151],[502055493,283,149],[502118845,279,147],[502150521,287,151]],
+  21:[[502100063,282,149],[502115901,282,149],[502123820,278,147],[502131739,295,156],[502147577,297,157],[502171334,299,158]],
+  22:[[502239661,288,153],[502255499,293,156],[502279256,284,151],[502287175,278,148],[502303013,284,151],[502326770,292,155]],
+  23:[[502300069,284,152],[502307988,281,150],[502331745,290,155],[502379259,294,157],[502403016,283,151],[502410935,292,156]],
+  24:[[502407991,287,154],[502415910,283,152],[502471343,270,145],[502487181,283,152],[502510938,289,155],[502518857,277,149]]}};/*ENDB*/
+ function params(L,big){const i=Math.min(L,20)-1,o={},TU=big?TUNE_B:TUNE;for(const k in TU)o[k]=TU[k][i];o.big=!!big;
   o.avg=o.D/o.S;o.spm*=Math.max(.9,1-Math.max(0,L-20)*.005);if(L>20)o.tries+=Math.min(6,L-20>>1);return o}
  function build(P){const S=P.S,dep=Array(S).fill(1);let R=clamp(P.D,S,3*S)-S;
   while(R>0){const s=srnd(0,S-1);if(dep[s]<3){dep[s]++;R--}}
   const st={clears:0,q:[],qi:0,mc:0,dm:P.dm||9,sh:dep.map(d=>({lock:0,mys:false,L:Array.from({length:d},()=>[0,0,0])}))};
-  if(P.lock){const c=[];dep.forEach((d,s)=>{if(d>1)c.push(s)});const s=c.length?c[srnd(0,c.length-1)]:srnd(0,S-1);st.sh[s].lock=P.lock}
+  if(P.lock){const c=[];dep.forEach((d,s)=>{if(d>1)c.push(s)});const s=c.length?c[srnd(0,c.length-1)]:srnd(0,S-1);st.sh[s].lock=P.lock;
+   if(P.lock2){const c2=c.filter(q=>q!==s),s2=c2.length?c2[srnd(0,c2.length-1)]:(s+1)%S;st.sh[s2].lock=P.lock2}}
   if(P.mys){const c=sshuf(st.sh.filter(s=>s.L.length>1));c.slice(0,P.mys).forEach(s=>s.mys=true)}
   /* empty slots: Ef in the front rows (at most two per shelf), topped up to a multiple of three with holes in back rows */
   let ef=P.Ef,guard=0;while(ef>0&&guard++<500){const s=st.sh[srnd(0,S-1)];if(s.lock)continue;const r=s.L[0];if(r.filter(v=>v<0).length>=2)continue;const i=srnd(0,2);if(r[i]<0)continue;r[i]=E;ef--}
@@ -125,20 +167,20 @@ const Lg=(()=>{
  let RNG=Math.random;
  const srnd=(a,b)=>a+Math.floor(RNG()*(b-a+1)),sshuf=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(RNG()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
  const mulberry=s=>()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
- function make(L,seed){const P=params(L),o=RNG;RNG=mulberry(seed);try{return build(P)}finally{RNG=o}}
- const sig=()=>{let h=7;for(const c of JSON.stringify(TUNE))h=(h*31+c.charCodeAt(0))|0;return h};
+ function make(L,seed,big){const P=params(L,big),o=RNG;RNG=mulberry(seed);try{return build(P)}finally{RNG=o}}
+ const sig=big=>{let h=7;for(const c of JSON.stringify(big?TUNE_B:TUNE))h=(h*31+c.charCodeAt(0))|0;return h};
  /* level start: rebuild a baked wall (no solver at runtime). Levels past the bake reuse the hardest baked walls with a slowly shrinking clock */
- function gen(L,avoid){const Lb=Math.min(L,24),B=BAKE.lv[Lb];
-  if(B&&B.length&&BAKE.sig===sig()){let k=Math.floor(Math.random()*B.length);if(B.length>1&&B[k][0]===avoid)k=(k+1)%B.length;const[seed,time,moves]=B[k],st=make(Lb,seed);
-   if(st){const P=params(L);return{st,P,moves,seed,time:Math.round(time*Math.max(.8,1-Math.max(0,L-24)*.01))}}}
-  return genFresh(L)}
+ function gen(L,avoid,big){const BK=big?BAKE_B:BAKE,Lb=Math.min(L,24),B=BK.lv[Lb];
+  if(B&&B.length&&BK.sig===sig(big)){let k=Math.floor(Math.random()*B.length);if(B.length>1&&B[k][0]===avoid)k=(k+1)%B.length;const[seed,time,moves]=B[k],st=make(Lb,seed,big);
+   if(st){const P=params(L,big);return{st,P,moves,seed,time:Math.round(time*Math.max(.8,1-Math.max(0,L-24)*.01))}}}
+  return genFresh(L,null,big)}
  /* offline (bake script, bot harness with changed dials): build, prove with the solver, set the clock from the tidiest of several solutions */
- function genFresh(L,seed){const P=params(L);
-  if(seed!=null){const st=make(L,seed);if(!st)return null;const sol=solve(st);if(!sol)return null;let n=sol.length;for(let q=1;q<P.eff;q++){const s2=solve(st,1500,3,10);if(s2&&s2.length<n)n=s2.length}
-   return{st:make(L,seed),P,moves:n,seed,time:Math.round(n*P.spm+P.pad)}}
-  for(let a=0;a<200;a++){if(a&&a%25===0)P.Ef++;const st=build(P);if(!st)continue;let sol=solve(st);if(!sol)continue;
+ function genFresh(L,seed,big){const P=params(L,big),B1=big?6000:2500,B2=big?3500:1500;
+  if(seed!=null){const st=make(L,seed,big);if(!st)return null;const sol=solve(st,B1);if(!sol)return null;let n=sol.length;for(let q=1;q<P.eff;q++){const s2=solve(st,B2,3,10);if(s2&&s2.length<n)n=s2.length}
+   return{st:make(L,seed,big),P,moves:n,seed,time:Math.round(n*P.spm+P.pad)}}
+  for(let a=0;a<200;a++){if(a&&a%25===0)P.Ef++;const st=build(P);if(!st)continue;let sol=solve(st,B1);if(!sol)continue;
    /* the clock is set from the tidiest of several solutions, so later levels reward planning rather than speed */
-   for(let q=1;q<P.eff;q++){const s2=solve(st,1500,3,10);if(s2&&s2.length<sol.length)sol=s2}
+   for(let q=1;q<P.eff;q++){const s2=solve(st,B2,3,10);if(s2&&s2.length<sol.length)sol=s2}
    return{st,P,moves:sol.length,time:Math.round(sol.length*P.spm+P.pad)}}
   /* never reached in testing; a tiny safe wall rather than a crash */
   return{st:{clears:0,q:[],qi:0,mc:0,dm:9,sh:[{lock:0,mys:false,L:[[0,0,E]]},{lock:0,mys:false,L:[[0,E,E]]}]},P,moves:1,time:30}}
@@ -153,7 +195,7 @@ const Lg=(()=>{
    if(n.sh.some(s=>s.L.some((r,d)=>d>0&&rowTriple(r))))continue;
    res=n;if(solve(n,700))break}
   if(res)st.sh.forEach((s,k)=>s.L=res.sh[k].L);return!!res}
- return{TUNE,BAKE,sig,make,genFresh,hash,wallEmpty,dropSlot,deliver,tick,rowTriple,rowEmpty,locked,clone,settle,settleAll,apply,won,left,hasSpace,rank,solve,params,gen,shuffleWall}
+ return{TUNE,TUNE_B,BAKE,BAKE_B,sig,make,genFresh,hash,wallEmpty,dropSlot,deliver,tick,rowTriple,rowEmpty,locked,clone,settle,settleAll,apply,won,left,hasSpace,rank,solve,params,gen,shuffleWall}
 })();
 
 /* ================= sound ================= */
@@ -221,14 +263,17 @@ const ICON={mix:'<path d="M3 7h4.5c5 0 5.5 10 10.5 10H21M3 17h4.5c1.6 0 2.7-1 3.
  time:'<circle cx="11" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M11 8.5V13l3 2M8.5 2.5h5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M19 3v6M16 6h6" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'};
 const POP=.3,SLIDE=.36,COMBO=2.6;
 const eob=u=>1+2.2*Math.pow(u-1,3)+1.2*Math.pow(u-1,2);
+/* Big board view: the wall scrolls between these screen lines */
+const VT=72,VB=702;
 const fmt=t=>{t=Math.max(0,Math.ceil(t));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
 
 const Game={
  _logic:Lg,
  bestLine(){const c=store.get('shelfCombo',0);return c>1?`Best combo x${c}`:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(7,1+Math.floor((arc.level-1)*.75)):store.get('shelfLevel',1);this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lvk=this.big&&AP.lvKey?AP.lvKey('shelf'):'shelfLevel';
+  this.level=arc?Math.min(7,1+Math.floor((arc.level-1)*.75)):store.get(this.lvk,1);this.setup()},
  setup(){
-  const lv=Lg.gen(this.level,this.seed);this.seed=lv.seed;this.st=lv.st;this.tmax=this.time=lv.time;this.total=Lg.left(this.st);
+  const lv=Lg.gen(this.level,this.seed,this.big);this.camY=0;this.pan=null;this.ufx=new FX();this.cab=null;this.seed=lv.seed;this.st=lv.st;this.tmax=this.time=lv.time;this.total=Lg.left(this.st);
   const n=this.st.sh.length;
   Object.assign(this,{t:0,started:false,over:false,endT:0,combo:0,lastClear:-9,moves:0,drag:null,sel:null,flyers:[],spin:0,jam:false,jamT:0,idle:0,hint:null,shake:0,
    dInt:lv.P.dm*1.5,dT:lv.P.dm*1.5+5,dFlash:0,lastDeliv:false,dHold:0,an:Array(n).fill(null),inc:Array(n).fill(0),lk:this.st.sh.map(s=>s.lock?1:0),bn:this.st.sh.map(()=>[9,9,9]),intro:0});
@@ -237,10 +282,17 @@ const Game={
   dock([{id:'mix',label:'Shuffle',icon:ICON.mix,n:1,fn:()=>this.useMix(),aria:'Shuffle the open shelves and get a free match'},{id:'time',label:'+15s',icon:ICON.time,n:1,fn:()=>this.useTime(),aria:'Add fifteen seconds'}]);
   if(!this.arc){if(this.level===1)toast('Drag three of a kind onto one shelf');else if(this.level===7)toast('The shutter opens after a few matches');else if(this.level===8)toast('New: deliveries! Keep a slot free for each crate');else if(this.level===9)toast('? crates hide what is behind')}
  },
- sub(){setSub(this.arc?`${Lg.left(this.st)} left`:`Level ${this.level} · ${Lg.left(this.st)} left`)},
- layout(){const n=this.st.sh.length,cols=n<=4?2:3,k=cols===2?1.42:1,rows=Math.ceil(n/cols),cw=126*k,ch=(cols===2?114:rows>=4?118:130)*k,W=cols*cw,H=rows*ch,x0=(LW-W)/2,y0=78+(606-H)/2;
+ sub(){setSub(this.arc?`${Lg.left(this.st)} left`:`${this.big?'Big · ':''}Level ${this.level} · ${Lg.left(this.st)} left`)},
+ layout(){if(this.big)return this.layoutBig();const n=this.st.sh.length,cols=n<=4?2:3,k=cols===2?1.42:1,rows=Math.ceil(n/cols),cw=126*k,ch=(cols===2?114:rows>=4?118:130)*k,W=cols*cw,H=rows*ch,x0=(LW-W)/2,y0=78+(606-H)/2;
   this.k=k;this.cw=cw;this.ch=ch;this.wall={x:x0,y:y0,w:W,h:H};
   this.pos=this.st.sh.map((_,s)=>{const r=Math.floor(s/cols),c=s%cols,inRow=r<rows-1?cols:n-cols*(rows-1);return{x:x0+(cols-inRow)*cw/2+c*cw,y:y0+r*ch}})},
+ /* Big board: always three full-size compartments across (touch targets as on Small), as many rows as it takes; a wall taller than the view scrolls (drag empty space, wheel or arrow keys; dragging an item to an edge scrolls too) */
+ layoutBig(){const n=this.st.sh.length,cols=3,k=1,rows=Math.ceil(n/cols),cw=126,ch=118,W=cols*cw,H=rows*ch,x0=(LW-W)/2,fit=H<=VB-VT-30,y0=fit?78+(606-H)/2:VT+14;
+  this.k=k;this.cw=cw;this.ch=ch;this.wall={x:x0,y:y0,w:W,h:H};this.maxCam=fit?0:Math.max(0,y0+H+44-VB);
+  this.pos=this.st.sh.map((_,s)=>{const r=Math.floor(s/cols),c=s%cols,inRow=r<rows-1?cols:n-cols*(rows-1);return{x:x0+(cols-inRow)*cw/2+c*cw,y:y0+r*ch}})},
+ wp(p){return this.big?{x:p.x,y:p.y+this.camY}:p},
+ scrollBy(dy){if(this.big&&this.maxCam>0)this.camY=clamp(this.camY+dy,0,this.maxCam)},
+ key(k,down){if(!down||!this.big||!this.maxCam||this.over)return false;const m={ArrowUp:-60,ArrowDown:60,PageUp:-300,PageDown:300,Home:-1e4,End:1e4}[k];if(!m)return false;this.scrollBy(m);return true},
  sx(s,i,dd=0){return this.pos[s].x+this.cw/2+(i-1)*38*this.k*(1-.14*Math.min(dd,1.5))},
  sy(s,dd=0){return this.pos[s].y+this.ch-15*this.k-(dd<=1?24*dd:24+15*(dd-1))*this.k},
  open(s){return!Lg.locked(this.st,this.st.sh[s])&&!this.an[s]&&this.lk[s]<=0},
@@ -249,15 +301,20 @@ const Game={
  itemAt(p){const k=this.k;for(let s=0;s<this.pos.length;s++){if(!this.open(s))continue;const by=this.sy(s);for(let i=0;i<3;i++){if(this.st.sh[s].L[0][i]<0||this.hidden(s,i))continue;if(Math.abs(p.x-this.sx(s,i))<=19*k&&p.y>by-52*k&&p.y<by+12*k)return{s,i}}}return null},
  target(x,y,from,r=62){let best=null,bd=r*this.k;for(let s=0;s<this.pos.length;s++){if(!this.open(s))continue;for(let i=0;i<3;i++){if(this.st.sh[s].L[0][i]>=0)continue;const d=Math.hypot(x-this.sx(s,i),(y-(this.sy(s)-22*this.k))*.8);if(d<bd){bd=d;best={s,i}}}}return best},
  hidden(s,i){const d=this.drag;if(d&&d.s===s&&d.i===i)return true;for(const f of this.flyers)if(f.s===s&&f.i===i)return true;return false},
- down(p){if(this.over||this.spin>0)return;this.idle=0;this.hint=null;
-  if(this.sel){const tg=this.target(p.x,p.y+0,null,30),sl=this.sel;if(tg&&this.open(sl.s)&&this.st.sh[sl.s].L[0][sl.i]>=0&&!this.itemAt(p)){this.sel=null;this.place({s:sl.s,i:sl.i,type:this.st.sh[sl.s].L[0][sl.i],x:this.sx(sl.s,sl.i),y:this.sy(sl.s)-22*this.k,lift:1},tg);return}this.sel=null}
-  const h=this.itemAt(p);if(!h)return;
+ down(p0){if(this.over||this.spin>0)return;this.idle=0;this.hint=null;
+  this.pan=null;if(this.big&&p0.y<VT-6)return;const p=this.wp(p0);
+  if(this.sel){const tg=this.target(p.x,p.y+0,null,30),sl=this.sel;if(tg&&this.open(sl.s)&&this.st.sh[sl.s].L[0][sl.i]>=0&&!this.itemAt(p)){this.sel=null;this.place({s:sl.s,i:sl.i,type:this.st.sh[sl.s].L[0][sl.i],x:this.sx(sl.s,sl.i),y:this.sy(sl.s)-22*this.k,lift:1},tg);return}if(!this.big)this.sel=null}
+  const h=this.itemAt(p);
+  /* Big: a press on empty space pans the wall; a tap there (no drag) drops the selection */
+  if(this.big){if(!h){this.pan={y:p0.y,c:this.camY,moved:false};return}this.sel=null}
+  if(!h)return;
   const bx=this.sx(h.s,h.i),by=this.sy(h.s)-22*this.k;
-  this.drag={s:h.s,i:h.i,type:this.st.sh[h.s].L[0][h.i],x:bx,y:by,ox:p.x-bx,oy:p.y-by,px:p.x,py:p.y,moved:false,lift:0,rot:0,vx:0,t:0};
+  this.drag={s:h.s,i:h.i,type:this.st.sh[h.s].L[0][h.i],x:bx,y:by,ox:p.x-bx,oy:p.y-by,px:p.x,py:p.y,qx:p0.x,qy:p0.y,moved:false,lift:0,rot:0,vx:0,t:0};
   this.started=true;S.lift()},
- move(p){const d=this.drag;if(!d)return;if(Math.hypot(p.x-d.px,p.y-d.py)>7)d.moved=true;
-  const nx=clamp(p.x-d.ox*.5,14,LW-14),ny=clamp(p.y-d.oy*.5,70,LH-60);d.vx=lerp(d.vx,nx-d.x,.5);d.x=nx;d.y=ny},
- up(){const d=this.drag;if(!d)return;this.drag=null;if(this.over)return;
+ move(p0){const pn=this.pan;if(pn){if(Math.abs(p0.y-pn.y)>6)pn.moved=true;if(pn.moved)this.camY=clamp(pn.c-(p0.y-pn.y),0,this.maxCam||0);return}
+  const d=this.drag;if(!d)return;const p=this.wp(p0),cy=this.big?this.camY:0;d.qx=p0.x;d.qy=p0.y;if(Math.hypot(p.x-d.px,p.y-d.py)>7)d.moved=true;
+  const nx=clamp(p.x-d.ox*.5,14,LW-14),ny=clamp(p.y-d.oy*.5,70+cy,LH-60+cy);d.vx=lerp(d.vx,nx-d.x,.5);d.x=nx;d.y=ny},
+ up(){if(this.pan){if(!this.pan.moved)this.sel=null;this.pan=null;return}const d=this.drag;if(!d)return;this.drag=null;if(this.over)return;
   const tg=d.moved&&this.open(d.s)&&this.st.sh[d.s].L[0][d.i]===d.type?this.target(d.x,d.y,d):null;
   if(tg&&!(tg.s===d.s&&tg.i===d.i))this.place(d,tg);
   else{if(!d.moved){this.sel={s:d.s,i:d.i}}else S.back();
@@ -282,19 +339,22 @@ const Game={
   st.qi++;st.sh[t.s].L[0][t.i]=t.x;this.inc[t.s]++;this.lastDeliv=true;this.dHold=0;const x=this.sx(t.s,t.i),y=this.sy(t.s);
   this.flyers.push({type:t.x,x0:x,y0:this.pos[t.s].y+30*k,x1:x,y1:y,t:0,dur:.28,s:t.s,i:t.i,rot:0});
   this.fx.text(x,y-60*k,'Delivery!','#ffe27a',15,.9);this.fx.ring(x,y-22*k,26*k,'#ffe27a',.5);S.slide();/* level 20+: the first crates come at half speed, then the full pace */this.dT=this.dInt*(this.level>=20&&!this.arc&&st.qi<4?1.5:1);this.sub()},
- useTime(){if(this.over||this.uses.time<=0)return;this.uses.time--;dockSet('time',this.uses.time);this.time+=15;S.time();this.fx.text(LW/2,96,'+15 seconds','#7dffb0',22,1.1)},
+ useTime(){if(this.over||this.uses.time<=0)return;this.uses.time--;dockSet('time',this.uses.time);this.time+=15;S.time();(this.big?this.ufx:this.fx).text(LW/2,96,'+15 seconds','#7dffb0',22,1.1)},
  useMix(){if(this.over||this.uses.mix<=0)return;if(this.busy()||this.drag){toast('One moment…');return}
   this.sel=null;if(!Lg.shuffleWall(this.st)){toast('Nothing to shuffle');return}
   this.uses.mix--;dockSet('mix',this.uses.mix);this.spin=.5;this.jam=false;S.mix();this.started=true},
  finish(win,why){if(this.over)return;this.over=true;this.win=win;this.why=why;this.endT=0;this.drag=null;this.sel=null;
-  if(win){this.fx.confetti();sfx.win()}else sfx.lose()},
+  if(win){(this.big?this.ufx:this.fx).confetti();sfx.win()}else sfx.lose()},
  ended(){const win=this.win;
   if(this.arc){AP.arcade.end(win,win?90+Math.round(70*clamp(this.time/this.tmax,0,1))+20*(this.uses.mix+this.uses.time):0);return}
-  if(win){const fr=this.time/this.tmax,st=fr>.33?3:fr>.14?2:1;store.set('shelfLevel',this.level+1);const L=this.level;this.level++;
+  if(win){const fr=this.time/this.tmax,st=fr>.33?3:fr>.14?2:1;store.set(this.lvk||'shelfLevel',this.level+1);const L=this.level;this.level++;
    modal({title:'Shelves cleared!',stars:st,text:`Level ${L} sorted in ${this.moves} moves with ${fmt(this.time)} to spare.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}
   else modal({title:this.why==='time'?"Time's up":this.why==='deliv'?'Delivery jammed':'Shelves jammed',text:this.why==='time'?`The shop closed with ${Lg.left(this.st)} items still to sort.`:this.why==='deliv'?'A crate landed in the last free slot and nothing could move. Watch the countdown and keep a slot spare for every delivery.':'Every slot is full and nothing can move. Keep a slot free next time.',btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  update(dt){this.t+=dt;this.intro=Math.min(1,this.intro+dt*1.6);this.fx.update(dt);this.shake=Math.max(0,this.shake-dt);
-  const d=this.drag;if(d){d.t+=dt;d.lift=Math.min(1,d.lift+dt*9);d.rot=lerp(d.rot,clamp(d.vx*.035,-.4,.4),Math.min(1,dt*14));d.vx*=Math.pow(.001,dt)}
+  this.ufx.update(dt);
+  const d=this.drag;if(d&&this.big&&this.maxCam>0&&d.moved){const y=d.qy,v=y<VT+70?-(VT+70-y)*7:y>VB-70?(y-VB+70)*7:0;
+   if(v){const c=this.camY;this.camY=clamp(c+clamp(v,-650,650)*dt,0,this.maxCam);d.py-=this.camY-c;d.y=clamp(d.qy+this.camY-d.oy*.5,70+this.camY,LH-60+this.camY)}}
+  if(d){d.t+=dt;d.lift=Math.min(1,d.lift+dt*9);d.rot=lerp(d.rot,clamp(d.vx*.035,-.4,.4),Math.min(1,dt*14));d.vx*=Math.pow(.001,dt)}
   for(const row of this.bn)for(let i=0;i<3;i++)row[i]+=dt;
   for(let s=0;s<this.lk.length;s++)if(this.lk[s]>0&&this.lk[s]<1){this.lk[s]=Math.max(0,this.lk[s]-dt*1.8);if(this.lk[s]<=0)this.settleShelf(s)}
   /* flying items land, squash, and may complete a triple */
@@ -320,12 +380,14 @@ const Game={
   if(this.idle>(this.level<=2?4:9)&&!this.hint&&this.level<=4&&!this.arc){const m=Lg.rank(this.st)[0];this.hint=m||null;this.idle=0}
  },
  /* ---- drawing ---- */
- mkBg(){const P=this.pos,cw=this.cw,ch=this.ch,k=this.k,w=this.wall;
-  return sprite(LW,LH,0,0,g=>{
-   const s=g.createLinearGradient(0,0,0,LH);s.addColorStop(0,'#ffe9cf');s.addColorStop(1,'#ffd3b0');g.fillStyle=s;g.fillRect(0,0,LW,LH);
-   g.fillStyle='rgba(255,255,255,.28)';for(let x=10;x<LW;x+=40)g.fillRect(x,0,18,LH);
+ /* part: undefined = the whole screen (Small, and Big walls that fit); 'back' = the fixed backdrop and 'cab' = the scrolling cabinet of a tall Big wall */
+ mkBg(part){const P=this.pos,cw=this.cw,ch=this.ch,k=this.k,w=this.wall,tall=part==='cab',HH=tall?w.y+w.h+80:LH;
+  return sprite(LW,HH,0,0,g=>{
+   if(part!=='cab'){const s=g.createLinearGradient(0,0,0,LH);s.addColorStop(0,'#ffe9cf');s.addColorStop(1,'#ffd3b0');g.fillStyle=s;g.fillRect(0,0,LW,LH);
+   g.fillStyle='rgba(255,255,255,.28)';for(let x=10;x<LW;x+=40)g.fillRect(x,0,18,LH)}
+   if(part==='back')return;
    /* floor */
-   const fy=Math.min(LH-58,w.y+w.h+26);g.fillStyle='#e9b98f';g.fillRect(0,fy,LW,LH-fy);g.fillStyle='#d9a377';g.fillRect(0,fy,LW,5);g.fillStyle='rgba(255,255,255,.2)';for(let x=-20;x<LW;x+=50){g.beginPath();g.moveTo(x,LH);g.lineTo(x+30,fy+5);g.lineTo(x+54,fy+5);g.lineTo(x+24,LH);g.fill()}
+   const fy=tall?w.y+w.h+26:Math.min(LH-58,w.y+w.h+26);g.fillStyle='#e9b98f';g.fillRect(0,fy,LW,HH-fy);g.fillStyle='#d9a377';g.fillRect(0,fy,LW,5);g.fillStyle='rgba(255,255,255,.2)';for(let x=-20;x<LW;x+=50){g.beginPath();g.moveTo(x,HH);g.lineTo(x+30,fy+5);g.lineTo(x+54,fy+5);g.lineTo(x+24,HH);g.fill()}
    /* cabinet: one wooden box per compartment so short last rows still look built */
    for(const p of P){g.fillStyle='rgba(80,40,20,.22)';rr(g,p.x-1,p.y+3,cw+2,ch+5,12*k);g.fill()}
    for(const p of P){g.fillStyle='#a8632f';rr(g,p.x-2,p.y-2,cw+4,ch+6,12*k);g.fill();g.fillStyle='#d99a56';rr(g,p.x-2,p.y-2,cw+4,ch+2,12*k);g.fill();g.fillStyle='rgba(255,255,255,.3)';rr(g,p.x+6,p.y,cw-12,2.5,1.2);g.fill()}
@@ -337,7 +399,7 @@ const Game={
     g.fillStyle='#8f5226';rr(g,p.x+1,p.y+ch-12*k,cw-2,11*k,4*k);g.fill();g.fillStyle='#f0bb78';rr(g,p.x+1,p.y+ch-13*k,cw-2,8*k,4*k);g.fill();g.fillStyle='rgba(255,255,255,.45)';rr(g,p.x+6,p.y+ch-12*k,cw-12,2*k,1*k);g.fill()}
   },2)},
  drawShelf(g,s){const sh=this.st.sh[s],a=this.an[s],k=this.k,L=sh.L;let e=0;if(a&&a.k==='slide')e=1-eob(clamp(a.t/SLIDE,0,1));
-  const intro=clamp(this.intro*1.6-s*.04,0,1);
+  const intro=clamp(this.intro*1.6-s*(this.big?Math.min(.04,.5/this.pos.length):.04),0,1);
   for(let d=Math.min(L.length-1,2);d>=0;d--){const dd=Math.max(0,d+e),sc=k*(1-.2*Math.min(dd,1)-.08*Math.max(0,dd-1));
    for(let i=0;i<3;i++){const x=L[d][i];if(x<0)continue;if(d===0&&this.hidden(s,i))continue;
     const px=this.sx(s,i,dd),py=this.sy(s,dd);let sx=1,sy=1,rot=0,z=sc*(.6+.4*eob(intro));
@@ -357,12 +419,14 @@ const Game={
     g.save();g.translate(cx,cy);g.scale(k*w,k*w);g.strokeStyle=INK;g.lineWidth=7;g.beginPath();g.arc(0,-9,9,Math.PI,0);g.stroke();g.strokeStyle='#dfe6f2';g.lineWidth=3.6;g.beginPath();g.arc(0,-9,9,Math.PI,0);g.stroke();
     rr(g,-16,-9,32,27,7);ink(g,'#ffc83a',2.4);g.fillStyle='rgba(255,255,255,.4)';rr(g,-12,-6,24,4,2);g.fill();label(g,String(n),0,6,19,'#fff',INK,3.5);g.restore();
     label(g,n===1?'1 match':n+' matches',cx,cy+34*k,11.5*k,'#fff','#3b4468',3)}}},
- draw(g){if(!this.st)return;if(!this.bg)this.bg=this.mkBg();const k=this.k;
+ draw(g){if(!this.st)return;const tall=this.big&&this.maxCam>0;if(!this.bg){this.bg=this.mkBg(tall?'back':undefined);if(tall)this.cab=this.mkBg('cab')}const k=this.k;
   g.save();if(this.shake>0)g.translate(rand(-1,1)*this.shake*14,rand(-1,1)*this.shake*14);
   blit(g,this.bg,0,0);
   /* time bar */
   const fr=clamp(this.time/this.tmax,0,1),bw=LW-32;g.fillStyle='rgba(60,30,20,.18)';rr(g,16,58,bw,9,4.5);g.fill();
   if(fr>0){g.fillStyle=this.time<=10?'#ff3b4e':fr<.35?'#ffa62b':'#35c26e';rr(g,16,58,Math.max(9,bw*fr),9,4.5);g.fill();g.fillStyle='rgba(255,255,255,.4)';rr(g,19,59.5,Math.max(3,bw*fr-6),2.6,1.3);g.fill()}
+  /* a tall Big wall: everything below is drawn in wall space, scrolled by camY and clipped under the clock */
+  if(tall){g.save();g.beginPath();g.rect(-20,VT-4,LW+40,LH);g.clip();g.translate(0,-this.camY);blit(g,this.cab,0,0)}
   for(let s=0;s<this.pos.length;s++)this.drawShelf(g,s);
   /* glowing targets while something is held */
   const d=this.drag,act=d||this.sel;
@@ -378,14 +442,22 @@ const Game={
    drawItem(g,d.x,by-6*k*lift,k*(1+.2*lift),d.type,0,false,d.rot+Math.sin(d.t*9)*.06*lift)}
   /* next delivery: a crate badge with the item and a countdown ring over the shelf it is heading for */
   if(this.st.qi<this.st.q.length&&!this.over){const st=this.st,t=Lg.dropSlot(st),e=st.q[st.qi],u=clamp(this.dT/this.dInt,0,1),hot=this.dT<3||!t,w=hot?1+.1*Math.sin(this.t*12):1,
-    bx=t?this.pos[t.s].x+this.cw/2:LW/2,by=t?this.pos[t.s].y+7*k:this.wall.y-4,R=17*w;
+    bx=t?this.pos[t.s].x+this.cw/2:LW/2,by0=t?this.pos[t.s].y+7*k:this.wall.y-4,R=17*w,
+    /* tall Big wall: the badge stays on screen, pinned to the nearer edge with an arrow when its shelf is scrolled away */
+    by=tall?clamp(by0,this.camY+VT+22,this.camY+VB-44):by0,pin=by<by0?1:by>by0?-1:0;
    if(t&&this.dT<4){const x=this.sx(t.s,t.i),y=this.sy(t.s);g.strokeStyle=`rgba(255,120,90,${.6+.4*Math.sin(this.t*10)})`;g.lineWidth=2.5;g.setLineDash([4,4]);rr(g,x-16*k,y-46*k,32*k,46*k,8*k);g.stroke();g.setLineDash([]);g.globalAlpha=.35;drawItem(g,x,y,k*.9,e.x);g.globalAlpha=1}
    g.fillStyle='rgba(30,20,60,.3)';dot(g,bx,by+2.5,R+3);g.fillStyle=hot?'#ffe9e2':'#fff8ea';dot(g,bx,by,R+2);g.strokeStyle='#e5d3b8';g.lineWidth=4;g.beginPath();g.arc(bx,by,R,0,TAU);g.stroke();
    g.strokeStyle=hot?'#ff3b4e':'#ff9a2b';g.lineWidth=4;g.lineCap='round';g.beginPath();g.arc(bx,by,R,-Math.PI/2,-Math.PI/2+TAU*(1-u));g.stroke();g.lineCap='butt';
    drawItem(g,bx,by+12,.52*w,e.x);
+   if(pin){const ay=by+pin*(R+22);g.fillStyle=hot?'#c2263b':INK;g.beginPath();g.moveTo(bx-8,ay-pin*6);g.lineTo(bx+8,ay-pin*6);g.lineTo(bx,ay+pin*4);g.closePath();g.fill()}
    const left=st.q.length-st.qi;label(g,t?(this.started?Math.max(1,Math.ceil(this.dT))+'s':'crate')+(left>1?' · '+left:''):'No room!',bx,by+R+9,10.5,'#fff',hot?'#c2263b':INK,3)}
   this.fx.draw(g);
-  if(this.jam){const w=.5+.5*Math.sin(this.t*6);label(g,'Jammed! Tap Shuffle',LW/2,Math.max(86,this.wall.y-(this.st.qi<this.st.q.length?40:2)),17+w*1.5,'#fff','#c2263b',5)}
+  if(tall){g.restore();this.ufx.draw(g);
+   /* scroll bar */
+   const vh=VB-VT,th=vh*vh/(vh+this.maxCam),ty=VT+(vh-th)*this.camY/this.maxCam;g.fillStyle='rgba(60,30,20,.15)';rr(g,LW-7,VT,4,vh,2);g.fill();g.fillStyle='rgba(60,30,20,.45)';rr(g,LW-7,ty,4,th,2);g.fill();
+   if(this.camY<this.maxCam-4&&this.t<6&&!this.started){const a=.6+.4*Math.sin(this.t*4);g.globalAlpha=a;label(g,'Drag empty space to scroll  ▼',LW/2,VB-10,13,'#fff',INK,3.5);g.globalAlpha=1}}
+  else if(this.big)this.ufx.draw(g);
+  if(this.jam){const w=.5+.5*Math.sin(this.t*6);label(g,'Jammed! Tap Shuffle',LW/2,tall?VT+22:Math.max(86,this.wall.y-(this.st.qi<this.st.q.length?40:2)),17+w*1.5,'#fff','#c2263b',5)}
   g.restore()},
  /* animated menu card */
  art(g,t){items();const u=(t*.42)%1;
@@ -407,5 +479,7 @@ const Game={
    label(g,'Pop!',L(1),by-50-e*18,20,'#fff')}
  }
 };
-AP.register('shelf',Game,{title:'Shelf Control',blurb:'A wall of shelves stuffed with groceries. Drag any item to any free slot: three of a kind on one shelf pop and the row behind slides forward. Empty the whole wall before the shop closes, and never let every slot fill up.'});
+/* mouse wheel scrolls a tall Big wall */
+if(typeof addEventListener==='function')addEventListener('wheel',e=>{if(AP.getScene&&AP.getScene()===Game&&Game.big&&Game.maxCam>0&&!Game.over)Game.scrollBy(e.deltaY*.7)},{passive:true});
+AP.register('shelf',Game,{big:true,title:'Shelf Control',blurb:'A wall of shelves stuffed with groceries. Drag any item to any free slot: three of a kind on one shelf pop and the row behind slides forward. Empty the whole wall before the shop closes, and never let every slot fill up.'});
 })();

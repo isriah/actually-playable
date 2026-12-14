@@ -2,21 +2,26 @@
 /* TURF LUCK: steer a little sprout out of your patch, draw a loop and close it to claim the land inside. Rivals do the same; touch their trail to cut them. */
 (()=>{
 const{LW,LH,TAU,COL,clamp,lerp,store,shade,rr,dot,ell,label,sfx,FX,modal,hud,setSub,setPill,dock}=AP;
-const GW=44,GH=64,N=GW*GH,CS=8.6,OX=(LW-GW*CS)/2,OY=126,AH=GH*CS;
+const CS=8.6,VW=44*CS,VH=64*CS,OX=(LW-VW)/2,OY=126; /* the view: in Small the whole arena, in Big a window that follows you */
+let GW=44,GH=64,N=GW*GH,AH=GH*CS;
 const SPEED=7.2,TURN=6.5,RECENT=3;
 const PAL=[{c:'#2e86ff',n:'You'},{c:'#ff4757',n:'Red'},{c:'#f5a300',n:'Gold'},{c:'#a55eea',n:'Violet'},{c:'#18b87a',n:'Mint'},{c:'#ff6fb5',n:'Pink'}];
 const DIRS=[1,GW,-1,-GW];
+/* Big board: a 66x96 arena (2.25x the land) seen through a camera; every World sets the size it was made for */
+function dims(big){GW=big?66:44;GH=big?96:64;N=GW*GH;AH=GH*CS;DIRS[1]=GW;DIRS[3]=-GW}
 function RNG(s){s=(s>>>0)||1;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
 const wrapA=a=>{while(a>Math.PI)a-=TAU;while(a<-Math.PI)a+=TAU;return a};
 
 /* arena layouts (rival starts, rocks, pads) baked offline: for each level the seed whose layout landed closest to the planned win rates */
 const SEEDS=[14010,16864,29848,36754,45686,49553,61524,63365,72297,85281,90161,95041,105999,113918,123863,129756,136662,142555,154526,161432,172390,179296,187215,192095,204066,205907,216865,222758,230677,238596];
-const seedFor=L=>{const k=L<=30?L-1:20+(L-21)%10;return SEEDS[k]!=null?SEEDS[k]:L*7919+13};
+const SEEDS_BIG=[513006,516873,524792,537776,542656,548549,557481,588439,576358,580225,594222,599102,606008,610888,621846,632804,635658,646616,657574,659415,672399,681331,683172,691091,703062,710981,717887,723780,733725,740631]; /* Big board layouts, baked the same way */
+const seedFor=(L,big)=>{const S=big?SEEDS_BIG:SEEDS,k=L<=30?L-1:20+(L-21)%10;return S[k]!=null?S[k]:L*7919+13+(big?500009:0)};
 /* ---- difficulty: everything comes from the level number ---- */
-function DIAL(L,arc){
- const u=clamp((L-1)/19,0,1),
+function DIAL(L,arc,big){
+ let u=clamp((L-1)/19,0,1),
   /* rival skill: climbs to L13, eases back when you drop to a single life at L14, then climbs again */
   e=L<=13?(L-1)/19*.3:Math.min(.42,.215+(L-13)*.012);
+ if(big&&!arc&&L>13)e-=.06+(L-13)*.006+Math.max(0,L-17)*.008; /* Big: longer exposure to rivals, so late rivals are a touch gentler */
  const D={L,
   rivals:L<2?1:L<5?2:3,
   target:Math.round((.25+.13*u)*100)/100,
@@ -27,13 +32,16 @@ function DIAL(L,arc){
   respawn:L>=6?lerp(14,8,clamp((L-6)/14,0,1)):0,
   bot:{react:lerp(.5,.3,e),venture:[lerp(3,4,e),lerp(5,9,e)],width:[lerp(3,4,e),lerp(5,9,e)],caution:lerp(.7,1.3,e),
    aggro:lerp(.3,.8,e),huntR:lerp(6,14,e),err:lerp(.28,.1,e),noise:lerp(.35,.12,e),speed:lerp(.82,.9,e),greedy:lerp(0,.5,e)}};
+ if(big&&!arc){D.big=true; /* more land, more rivals, more time: about 2-3x as long a level */
+  D.rivals=L<2?1:L<4?2:3;D.target=Math.round(D.target*1.15*100)/100;D.time=Math.round(D.time*2.8/5)*5;D.rocks=Math.min(8,D.rocks*2);D.pads=Math.min(6,D.pads*2);
+  if(D.shrink)D.shrink={every:D.shrink.every*1.6,max:D.shrink.max+1}}
  if(arc){D.time=Math.min(50,Math.round(D.time*.42));D.target=Math.round((D.target*.72)*100)/100;D.lives=1;D.shrink=null;D.respawn=0}
  return D}
 
 /* ---- the world: grid territory, agents, captures ---- */
 class World{
  constructor(D,seed,runSeed){
-  this.D=D;const R=RNG(seed);this.rng=RNG(runSeed==null?seed*31+7:runSeed);
+  dims(!!D.big);this.D=D;const R=RNG(seed);this.rng=RNG(runSeed==null?seed*31+7:runSeed);
   this.block=new Uint8Array(N);this.own=new Int8Array(N).fill(-1);this.trail=new Int8Array(N).fill(-1);this.tidx=new Int32Array(N);this.pad=new Uint8Array(N);this.pads=[];
   this.warn=-1;this.ring=0;this.shrinkT=D.shrink?D.shrink.every:0;this.time=D.time;this.t=0;this.ev=[];
   this.q=new Int32Array(N);this.prev=new Int32Array(N);this.seen=new Int32Array(N);this.gen=1;this.mask=new Uint8Array(N);
@@ -298,21 +306,29 @@ const TIPS={
  7:'Electric fence: touching the arena edge is now fatal.',
  10:'Speed pads give a short burst. Handy for closing a loop fast.',
  16:'The arena shrinks! The flashing edge closes in a few seconds after it turns red.'};
+const TIPS_BIG={1:'Big arena: the view follows you and the corner map shows it all. Loop out and back to claim.'};
 const WHY={cut:n=>`${n} ran over your trail`,self:()=>'You crossed your own trail',wall:()=>'You hit the electric fence',bump:n=>`Head-on crash with ${n} out in the open`,surround:n=>`${n} looped right around you`,wiped:n=>`${n} took all of your land`,edge:()=>'The closing edge caught you'};
 
 const Turf={
- World,Brain,DIAL,GW,GH,SEEDS,seedFor,
+ World,Brain,DIAL,SEEDS,SEEDS_BIG,seedFor,dims,
  bestLine(){const b=store.get('turfBest',0);return b?`Best ${b}%`:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(20,1+(arc.round-1)*2):store.get('turfLevel',1);this.tries=0;this.setup()},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big()); /* arcade rounds are always Small */
+  this.lvk=this.big?(AP.lvKey?AP.lvKey('turf'):'turfLevelBig'):'turfLevel';
+  this.level=arc?Math.min(20,1+(arc.round-1)*2):store.get(this.lvk,1);this.tries=0;this.setup()},
  setup(){
-  const L=this.level,D=this.D=DIAL(L,!!this.arc);this.tries=(this.tries||0)+1;
-  const W=this.W=new World(D,seedFor(L),(Math.random()*1e9)|0);
+  const L=this.level,D=this.D=DIAL(L,!!this.arc,this.big);this.tries=(this.tries||0)+1;
+  if(this.cvBig!==this.big){this.cv=this.gcv=this.mcv=null;this.cvBig=this.big} /* caches are sized to the arena */
+  const W=this.W=new World(D,seedFor(L,this.big),(Math.random()*1e9)|0);
   W.A.forEach(A=>{if(!A.player)A.brain=new Brain(Object.assign({maxTrail:D.bot.venture[1]*3.4+6,huntTrail:6},D.bot),W.rng)});
-  this.P=W.A[0];this.lives=D.lives;this.over=false;this.t=0;this.intro=1.3;this.joy=null;this.keys={};this.fx=new FX();this.fxT=new FX();
-  this.anim=[];this.mask=new Uint8Array(N);this.dirty=true;this.shown=W.share(0);this.shake=0;this.banner=null;this.danger=0;this.dangerT=0;this.dead=null;this.pulse=0;this.lastS=-1;this.wasOut=false;
-  this.tip=(!this.arc&&TIPS[L])||null;this.tipT=this.tip?9:0;
-  hud('Turf Luck','Level '+L+' · claim '+Math.round(D.target*100)+'%',this.clock());dock(null);
+  this.P=W.A[0];this.lives=D.lives;this.over=false;this.t=0;this.intro=1.3;this.joy=null;this.keys={};this.fx=new FX();this.fxT=new FX();this.fxS=new FX();
+  this.anim=[];this.mask=new Uint8Array(N);this.dirty=true;this.shown=W.share(0);this.shake=0;this.banner=null;this.danger=0;this.dangerT=0;this.dead=null;this.pulse=0;this.lastS=-1;this.wasOut=false;this.warnSeen=-1;
+  this.tip=(!this.arc&&((this.big&&TIPS_BIG[L])||TIPS[L]))||null;this.tipT=this.tip?9:0;this.camX=this.camY=0;if(this.big)this.cam(-1);
+  hud('Turf Luck',(this.big?'Big · ':'')+'Level '+L+' · claim '+Math.round(D.target*100)+'%',this.clock());dock(null);
  },
+ cam(dt){ /* Big: the view follows you, leaning the way you are heading */
+  const P=this.P,d=this.dead&&!P.alive?this.dead:P,lx=P.alive?Math.cos(P.a)*34:0,ly=P.alive?Math.sin(P.a)*34:0;
+  const tx=clamp(d.x*CS-VW/2+lx,-6,GW*CS-VW+6),ty=clamp(d.y*CS-VH/2+ly,-6,AH-VH+6),k=dt<0?1:Math.min(1,dt*3.5);
+  this.camX+=(tx-this.camX)*k;this.camY+=(ty-this.camY)*k},
  clock(){const s=Math.max(0,Math.ceil(this.W.time));return`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`},
  key(k,on){const m={ArrowLeft:'l',a:'l',A:'l',ArrowRight:'r',d:'r',D:'r',ArrowUp:'u',w:'u',W:'u',ArrowDown:'d',s:'d',S:'d'}[k];if(!m)return false;this.keys[m]=on;return true},
  down(p){if(!this.over)this.joy={sx:p.x,sy:p.y,x:p.x,y:p.y};if(this.tipT>1.5&&this.intro<=0)this.tipT=1.5},
@@ -321,7 +337,7 @@ const Turf={
  update(dt){
   const W=this.W,P=this.P;this.t+=dt;this.pulse+=dt;
   if(this.shake>0)this.shake-=dt;if(this.banner&&(this.banner.t-=dt)<=0)this.banner=null;if(this.tipT>0&&this.intro<=0)this.tipT-=dt;
-  this.fx.update(dt);this.fxT.update(dt);
+  this.fx.update(dt);this.fxT.update(dt);this.fxS.update(dt);if(this.big)this.cam(dt);
   for(const a of this.anim)a.t+=dt;
   if(this.anim.some(a=>a.t>a.end)){this.anim=this.anim.filter(a=>{if(a.t>a.end){if(a.k==='in')for(const c of a.cells)this.mask[c]=0;this.dirty=true;return false}return true})}
   this.shown+=(W.share(0)-this.shown)*Math.min(1,dt*5);
@@ -341,6 +357,7 @@ const Turf={
    if(!this.wasOut)snd.leave();this.wasOut=true}else this.wasOut=false;
   if(this.danger>.15){this.dangerT-=dt*(1+this.danger*3);if(this.dangerT<=0){this.dangerT=.45;snd.warn()}}
   if(W.warn>=0&&Math.floor(W.t*4)!==Math.floor((W.t-dt)*4))snd.warn();
+  if(this.big&&W.warn>=0&&this.warnSeen!==W.warn){this.warnSeen=W.warn;if(!this.banner||this.banner.t<.5)this.banner={txt:'EDGE CLOSING!',sub:'Get away from the flashing edge',c:'#ff4757',t:1.6}} /* Big: the edge may be off screen */
   const s=Math.ceil(W.time);if(s!==this.lastS){this.lastS=s;setPill(this.clock(),s<=10);if(s<=5&&s>0)sfx.tick()}
   if(W.share(0)>=this.D.target-1e-9){this.win();return}
   if(W.time<=0){W.time=0;this.lose('time')}
@@ -372,10 +389,10 @@ const Turf={
  pop(e){const x=px(e.x),y=py(e.y),cols=[e.col,'#fff',shade(e.col,.4)];
   this.fx.burst(x,y,cols,26,230);this.fx.ring(x,y,22,'#fff');this.fx.ring(x,y,38,e.col);
   for(let k=0;k<e.rib.length;k+=2)this.fx.puff(px(e.rib[k].x),py(e.rib[k].y),e.col,1,26,4)},
- win(){const W=this.W;this.over=true;this.joy=null;sfx.win();this.fxT.confetti();const pct=Math.round(W.share(0)*100);
+ win(){const W=this.W;this.over=true;this.joy=null;sfx.win();this.fxS.confetti();const pct=Math.round(W.share(0)*100);
   store.set('turfBest',Math.max(pct,store.get('turfBest',0)));
   if(this.arc){AP.arcade.end(true,clamp(60+Math.round(W.time*3),60,200));return}
-  const fr=W.time/this.D.time,stars=fr>.4?3:fr>.18?2:1;this.level++;store.set('turfLevel',this.level);
+  const fr=W.time/this.D.time,stars=fr>.4?3:fr>.18?2:1;this.level++;store.set(this.lvk,this.level);
   setTimeout(()=>{if(AP.getScene()===this)modal({title:'Turf claimed!',stars,text:`You hold ${pct}% of the arena with ${Math.ceil(W.time)} seconds to spare.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},650)},
  lose(why,msg){const W=this.W;this.over=true;this.joy=null;sfx.lose();
   if(this.arc){AP.arcade.end(false);return}
@@ -386,7 +403,7 @@ const Turf={
 
  /* ---- drawing ---- */
  bake(){
-  const W=this.W,S=2.4;if(!this.cv){this.cv=document.createElement('canvas');this.cv.width=Math.ceil(GW*CS*S);this.cv.height=Math.ceil((AH+4)*S)}
+  const W=this.W,S=this.big?2:2.4;if(!this.cv){this.cv=document.createElement('canvas');this.cv.width=Math.ceil(GW*CS*S);this.cv.height=Math.ceil((AH+4)*S)}
   const g=this.cv.getContext('2d');g.setTransform(S,0,0,S,0,0);g.clearRect(0,0,GW*CS,AH+4);
   for(let id=0;id<W.A.length;id++){const col=W.A[id].col;
    g.save();g.translate(0,2.6);cellPath(g,W.own,id,this.mask,0,0,CS);g.fillStyle=shade(col,-.28);g.fill();g.restore();
@@ -394,9 +411,23 @@ const Turf={
    g.save();g.clip();g.strokeStyle='rgba(255,255,255,.16)';g.lineWidth=3;for(let x=-AH;x<GW*CS;x+=11){g.beginPath();g.moveTo(x,0);g.lineTo(x+AH,AH);g.stroke()}g.restore();
    g.fillStyle='rgba(255,255,255,.5)';
    for(let c=0;c<N;c++){if(W.own[c]!==id||this.mask[c])continue;const j=(c/GW)|0;if(j>0&&W.own[c-GW]===id)continue;const i=c%GW;g.fillRect(i*CS+1.5,j*CS+.6,CS-2.6,1.3)}}
+  if(this.big){const m=this.mcv||(this.mcv=document.createElement('canvas'));m.width=GW;m.height=GH;const q=m.getContext('2d');
+   q.fillStyle='#fbf3df';q.fillRect(0,0,GW,GH);
+   for(let c=0;c<N;c++){const b=W.block[c];if(b){q.fillStyle=b===1?'#9d95ae':'#3b3552';q.fillRect(c%GW,(c/GW)|0,1,1)}}
+   for(let id=0;id<W.A.length;id++){q.fillStyle=shade(W.A[id].col,id?.2:.1);for(let c=0;c<N;c++)if(W.own[c]===id)q.fillRect(c%GW,(c/GW)|0,1,1)}}
   this.dirty=false},
+ minimap(g){ /* Big: the whole field in the corner, with trails, critters and your view */
+  const W=this.W,P=this.P,s=1.05,mw=GW*s,mh=GH*s,mx=OX+VW-mw-8,my=OY+8,sx=px(P.x)-this.camX,sy=py(P.y)-this.camY;
+  g.save();g.globalAlpha=sx>mx-26&&sy<my+mh+26?.3:.92;
+  g.fillStyle='rgba(43,29,58,.6)';rr(g,mx-3,my-3,mw+6,mh+6,6);g.fill();
+  if(this.mcv){g.imageSmoothingEnabled=false;g.drawImage(this.mcv,mx,my,mw,mh);g.imageSmoothingEnabled=true}
+  for(const A of W.A){if(!A.alive)continue;g.fillStyle=A.col;for(const c of A.trail)g.fillRect(mx+(c%GW)*s,my+((c/GW)|0)*s,s,s)}
+  if(W.warn>=0&&Math.sin(this.t*14)>0){g.strokeStyle='#ff3b4e';g.lineWidth=2;g.strokeRect(mx+W.warn*s,my+W.warn*s,(GW-2*W.warn)*s,(GH-2*W.warn)*s)}
+  for(const A of W.A){if(!A.alive)continue;if(A.player){g.fillStyle='#fff';dot(g,mx+A.x*s,my+A.y*s,3.6)}g.fillStyle=A.col;dot(g,mx+A.x*s,my+A.y*s,A.player?2.6:2.3)}
+  g.strokeStyle='rgba(255,255,255,.85)';g.lineWidth=1;g.strokeRect(mx+this.camX/CS*s,my+this.camY/CS*s,VW/CS*s,VH/CS*s);
+  g.restore()},
  ground(g){
-  if(!this.gcv){const S=2.4,c=this.gcv=document.createElement('canvas');c.width=Math.ceil(GW*CS*S);c.height=Math.ceil(AH*S);const q=c.getContext('2d');q.scale(S,S);
+  if(!this.gcv){const S=this.big?2:2.4,c=this.gcv=document.createElement('canvas');c.width=Math.ceil(GW*CS*S);c.height=Math.ceil(AH*S);const q=c.getContext('2d');q.scale(S,S);
    q.fillStyle='#fbf3df';q.fillRect(0,0,GW*CS,AH);q.fillStyle='#f3e8cd';for(let j=0;j<GH;j+=2)for(let i=0;i<GW;i+=2)if(((i+j)/2)%2)q.fillRect(i*CS,j*CS,CS*2,CS*2);
    q.fillStyle='rgba(160,130,80,.13)';for(let j=1;j<GH;j++)for(let i=1;i<GW;i++)if((i*7+j*13)%5===0)dot(q,i*CS,j*CS,.9)}
   g.drawImage(this.gcv,OX,OY,GW*CS,AH)},
@@ -404,6 +435,8 @@ const Turf={
   const W=this.W,P=this.P,t=this.t;if(this.dirty)this.bake();
   const bg=g.createLinearGradient(0,0,0,LH);bg.addColorStop(0,'#c6f1e1');bg.addColorStop(1,'#7fd3b8');g.fillStyle=bg;g.fillRect(0,0,LW,LH);
   g.save();if(this.shake>0)g.translate((Math.random()-.5)*this.shake*16,(Math.random()-.5)*this.shake*16);
+  const big=this.big,cx=big?this.camX:0,cy=big?this.camY:0;
+  if(big){g.fillStyle='#2e5b4c';rr(g,OX-6,OY-6,VW+12,VH+12,14);g.fill();g.save();rr(g,OX-3,OY-3,VW+6,VH+6,11);g.clip();g.translate(-cx,-cy)}
   /* arena frame */
   const fence=this.D.walls;g.fillStyle='rgba(30,60,50,.25)';rr(g,OX-6,OY-4,GW*CS+12,AH+14,14);g.fill();
   g.fillStyle=fence?'#3b3552':'#5db36a';rr(g,OX-6,OY-6,GW*CS+12,AH+12,14);g.fill();
@@ -451,9 +484,11 @@ const Turf={
   if(this.intro>0||this.t<3){const a=this.intro>0?1:clamp(3-this.t,0,1);g.globalAlpha=a;label(g,'YOU',px(P.x),py(P.y)-22,13,'#fff',PAL[0].c,4);g.globalAlpha=1}
   if(this.dead&&!P.alive){const x=px(this.dead.x),y=py(this.dead.y);g.strokeStyle='#ff3b4e';g.lineWidth=3;g.beginPath();g.arc(x,y,14+Math.sin(t*10)*2,0,TAU);g.stroke();g.lineWidth=3;g.beginPath();g.moveTo(x-6,y-6);g.lineTo(x+6,y+6);g.moveTo(x+6,y-6);g.lineTo(x-6,y+6);g.stroke()}
   this.fx.draw(g);
+  if(big){g.restore();g.strokeStyle='rgba(20,50,40,.55)';g.lineWidth=3;rr(g,OX-4.5,OY-4.5,VW+9,VH+9,12);g.stroke();this.minimap(g)}
   g.restore();
   this.drawUI(g);
-  this.fxT.draw(g)},
+  if(big){g.save();g.translate(-cx,-cy);this.fxT.draw(g);g.restore()}else this.fxT.draw(g);
+  this.fxS.draw(g)},
  drawUI(g){
   const W=this.W,D=this.D,t=this.t;
   /* the meter: your share racing toward the goal flag */
@@ -470,10 +505,10 @@ const Turf={
   let rx=bx+bw-(D.lives?0:0);const rv=W.A.filter(a=>!a.player);let ox=bx+D.lives*15+10;
   for(const A of rv){const s=Math.round(W.share(A.id)*100);g.globalAlpha=A.alive?1:.35;g.fillStyle=A.col;dot(g,ox+5,by+bh+11,5);g.globalAlpha=1;label(g,A.alive?s+'%':A.resp>0?Math.ceil(A.resp)+'s':'out',ox+21,by+bh+11,10,'#2b1d3a','#fff',0);ox+=36;if(ox>gx-50)break}
   /* banner */
-  const b=this.banner;if(b){const a=clamp(b.t*3,0,1),s=1+Math.max(0,b.t-(b.t>8?8.7:1.1))*.5;g.globalAlpha=a;label(g,b.txt,LW/2,OY+AH*.42,40*s,b.c,'#2b1d3a',6);if(b.sub){g.fillStyle='rgba(43,29,58,.82)';g.font='800 14px Nunito,sans-serif';const w=Math.min(LW-30,g.measureText(b.sub).width+28);rr(g,LW/2-w/2,OY+AH*.42+26,w,28,14);g.fill();label(g,b.sub,LW/2,OY+AH*.42+40,13.5,'#fff','',0)}g.globalAlpha=1}
-  if(this.intro>0&&!this.over){const u=1-this.intro/1.3;g.globalAlpha=clamp(this.intro*3,0,1);label(g,'Claim '+Math.round(D.target*100)+'%!',LW/2,OY+AH*.36,38*(1+(1-Math.min(1,u*4))*.4),'#fff','#2b1d3a',6);label(g,D.rivals+(D.rivals>1?' rivals':' rival')+' · '+Math.round(D.time)+' seconds',LW/2,OY+AH*.36+34,16,'#fff','#2b1d3a',4);g.globalAlpha=1}
+  const b=this.banner;if(b){const a=clamp(b.t*3,0,1),s=1+Math.max(0,b.t-(b.t>8?8.7:1.1))*.5;g.globalAlpha=a;label(g,b.txt,LW/2,OY+VH*.42,40*s,b.c,'#2b1d3a',6);if(b.sub){g.fillStyle='rgba(43,29,58,.82)';g.font='800 14px Nunito,sans-serif';const w=Math.min(LW-30,g.measureText(b.sub).width+28);rr(g,LW/2-w/2,OY+VH*.42+26,w,28,14);g.fill();label(g,b.sub,LW/2,OY+VH*.42+40,13.5,'#fff','',0)}g.globalAlpha=1}
+  if(this.intro>0&&!this.over){const u=1-this.intro/1.3;g.globalAlpha=clamp(this.intro*3,0,1);label(g,'Claim '+Math.round(D.target*100)+'%!',LW/2,OY+VH*.36,38*(1+(1-Math.min(1,u*4))*.4),'#fff','#2b1d3a',6);label(g,D.rivals+(D.rivals>1?' rivals':' rival')+' · '+(this.big?Math.floor(D.time/60)+' min'+(D.time%60?' '+D.time%60+' s':''):Math.round(D.time)+' seconds'),LW/2,OY+VH*.36+34,16,'#fff','#2b1d3a',4);g.globalAlpha=1}
   /* tip band */
-  const tip=this.tipT>0?this.tip:null,ty=OY+AH+12;
+  const tip=this.tipT>0?this.tip:null,ty=OY+VH+12;
   if(tip){g.globalAlpha=clamp(this.tipT,0,1);g.fillStyle='rgba(43,29,58,.88)';rr(g,12,ty,LW-24,54,14);g.fill();g.fillStyle='#fff';g.font='800 13.5px Nunito,sans-serif';g.textAlign='left';g.textBaseline='middle';
    const words=tip.split(' ');let line='',ly=ty+18,lines=[];for(const w of words){const tt=line?line+' '+w:w;if(g.measureText(tt).width>LW-56){lines.push(line);line=w}else line=tt}lines.push(line);if(lines.length===1)ly=ty+27;
    lines.slice(0,2).forEach((l,i)=>g.fillText(l,26,ly+i*18));g.globalAlpha=1}
@@ -504,5 +539,5 @@ const Turf={
   sprout(g,head[0],head[1],u>.62?Math.PI/2:ha,PAL[0].c,12,t,u>.62&&u<.9?'grin':'',true);
   g.restore()}
 };
-AP.register('turf',Turf,{title:'Turf Luck',blurb:'Drag to steer a little sprout out of its patch, draw a loop and close it to claim everything inside. Cut through rival trails to knock them out, and keep your own short when they come close.'});
+AP.register('turf',Turf,{title:'Turf Luck',blurb:'Drag to steer a little sprout out of its patch, draw a loop and close it to claim everything inside. Cut through rival trails to knock them out, and keep your own short when they come close.',big:true});
 })();

@@ -7,7 +7,11 @@ const AP=window.AP;
 const{LW,LH,TAU,COL,rnd,rand,clamp,lerp,smooth,store,shade,rr,dot,ell,label,sprite,sfx,FX,modal,hud,setSub,setPill,dock}=AP;
 
 /* ================= logic (no drawing; also driven headless by the tests) ================= */
-const U=44,YT=148,RX0=30,RX1=370,WT=12,FT=8,NU=12;
+const YT=148,RX0=30,RX1=370,WT=12,FT=8;
+/* board size: Small is the original 12-unit tower; Big is a taller 16-unit tower in smaller units with up to four
+   columns, so more chambers and pins fit on the same screen. Everything that depends on the size reads these. */
+let U=44,NU=12,AS=1.25,CSZ=1.2,LQ=1,CSP=13.6,BIG_=false;
+function layout(b){BIG_=!!b;U=b?34:44;NU=b?16:12;AS=b?1:1.25;CSZ=b?1:1.2;LQ=b?.8:1;CSP=b?11:13.6}
 const GD=['w','l','gold','rock','stone','hero','mon'],GS=['w','l','gold','rock','stone'];
 const EMPTY=()=>({hero:0,gold:0,w:0,l:0,gas:0,mon:0,rock:0,stone:0});
 function rng(seed){let a=seed>>>0;return()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
@@ -75,11 +79,22 @@ function analyse(lv,st,memo){memo=memo||new Map();
  return rec(st)}
 
 /* every way the rest of the level can still end from here: a set of 'win', 'stuck' and the loss reasons */
-function fates(lv,st){const seen=new Set(),out=new Set();
- const rec=st=>{const key=st.out.join('')+'|'+st.c.map(h=>''+h.hero+h.gold+h.w+h.l+h.gas+h.mon+h.rock+h.stone).join(',');if(seen.has(key))return;seen.add(key);
+function fates(lv,st,until){const seen=new Set(),out=new Set();let n=0;
+ const rec=st=>{if(until&&!(++n&31)&&now()>until)throw 0;const key=st.out.join('')+'|'+st.c.map(h=>''+h.hero+h.gold+h.w+h.l+h.gas+h.mon+h.rock+h.stone).join(',');if(seen.has(key))return;seen.add(key);
   const av=avail(lv,st);if(!av.length){out.add('stuck');return}
   for(const i of av){const q=pull(lv,st,i);if(q.end)out.add(q.end.win?'win':q.end.why);else rec(q.st)}};
- rec(st);return out}
+ try{rec(st)}catch(e){if(e!==0)throw e;return new Set()}return out}
+/* Big boards are too wide to search completely between two pulls, so there the question "can it still be won?" is a
+   depth-first hunt for any win that remembers dead positions and gives up at a time limit: true = a win exists or
+   null = out of time: the game carries on searching a few milliseconds a frame (dead positions found so far are kept)
+   and shows the dead-end banner once it is sure; true = a win exists; false = proven lost */
+const now=()=>typeof performance!=='undefined'?performance.now():Date.now();
+const skey=st=>st.out.join('')+'|'+st.c.map(h=>''+h.hero+h.gold+h.w+h.l+h.gas+h.mon+h.rock+h.stone).join(',');
+function canWin(lv,st,dead,ms){const until=now()+ms;let n=0;
+ const rec=st=>{const k=skey(st);if(dead.has(k))return false;
+  for(const i of avail(lv,st)){if(!(++n&31)&&now()>until)throw 0;const q=pull(lv,st,i);if(q.end){if(q.end.win)return true;continue}if(rec(q.st))return true}
+  dead.add(k);return false};
+ try{return rec(st)}catch(e){if(e!==0)throw e;return null}}
 
 /* chamber rectangles and pin geometry; false if two pin handles would collide */
 function geo(lv){const nC=lv.nC,cw=(RX1-RX0-WT*(nC+1))/nC;lv.cw=cw;
@@ -107,10 +122,18 @@ function params(L){const i=clamp(L,1,20)-1;
   pw:[1,.8,.5,.45,.4,.33,.28,.24,.2,.17,.15,.13,.11,.095,.08,.07,.06,.05,.04,.033][i],
   cols:i<7?2:i>9||i%2?3:2,nCh:i===0?3:pins+1,need,pool,vent:[7,13,15,17].includes(i),lock:i>=9&&i%2===1&&i!==13&&i!==17||i===18,
   hmin:i<7?3:2,hmax:i<4?6:5}}
+/* Big: the same level's dials on a bigger tower: about 1.5x the pins and chambers (four columns from level 5), two
+   or three more pulls in the shortest win, the cast doubled, Pip and the treasure placed far apart. The odds of
+   winning by pulling at random are matched per pull (small pw raised to len_big/len_small), so each decision is as
+   hard as in Small and there are more of them */
+function paramsBig(L){const P=params(L),i=P.L-1;
+ const pins=[5,5,6,6,7,8,8,9,9,9,10,10,10,10,11,11,11,11,12,12][i],len=[2,3,4,4,5,5,5,6,6,6,7,7,7,7,7,8,8,8,8,8][i];
+ return Object.assign({},P,{pins,len,pw:Math.pow(P.pw,len/P.len),cols:i<4?3:4,nLo:pins-2,nHi:pins+2,need:P.need.concat(P.need),cap:3,far:2,
+  hmin:i<1?4:i<8?3:2,hmax:i<1?8:i<4?7:6})}
 function gen(seed,P){const R=rng(seed),ri=(a,b)=>a+Math.floor(R()*(b-a+1)),sh=a=>{for(let i=a.length-1;i>0;i--){const j=ri(0,i);[a[i],a[j]]=[a[j],a[i]]}return a};
  const ch=[];
  for(let col=0;col<P.cols;col++){let y=ri(0,3),e=NU-ri(0,2);while(e-y>=P.hmin){let h=ri(P.hmin,P.hmax);if(e-y-h<P.hmin)h=e-y;if(h>P.hmax+2)return null;ch.push({col,top:y,bot:y+h,vent:0,c:EMPTY()});y+=h}}
- if(ch.length!==P.nCh&&ch.length!==P.nCh+(P.L>8?1:0))return null;
+ if(P.nLo?ch.length<P.nLo||ch.length>P.nHi:ch.length!==P.nCh&&ch.length!==P.nCh+(P.L>8?1:0))return null;
  const cand=[];
  ch.forEach((A,a)=>ch.forEach((B,b)=>{if(a===b)return;
   if(A.col===B.col&&A.bot===B.top)cand.push({t:'drop',a,b,step:0});
@@ -124,14 +147,27 @@ function gen(seed,P){const R=rng(seed),ri=(a,b)=>a+Math.floor(R()*(b-a+1)),sh=a=
  const items=P.need.slice(),empt=ri(0,ch.length>5?2:1);
  while(items.length<ch.length-2-empt&&P.pool.length)items.push(P.pool[ri(0,P.pool.length-1)]);
  if(items.length>ch.length-2)return null;
- if(items.filter(k=>k==='gas').length>2||items.filter(k=>k==='rock').length>2||items.filter(k=>k==='mon').length>2)return null;
- const ord=sh(ch.map((_,i)=>i));ch[ord[0]].c.hero=1;ch[ord[1]].c.gold=1;items.forEach((k,j)=>ch[ord[j+2]].c[k]=1);
+ const cap=P.cap||2;if(items.filter(k=>k==='gas').length>cap||items.filter(k=>k==='rock').length>cap||items.filter(k=>k==='mon').length>cap)return null;
+ const ord=sh(ch.map((_,i)=>i));
+ /* Big: Pip and the treasure start far apart through the pins, so the way between them is long */
+ if(P.far){const n=ch.length,walk=(s,hero)=>{const d=ch.map(()=>1e9),q=[s];d[s]=0;while(q.length){const x=q.shift();
+   for(const p of pins){const y=p.a===x?p.b:hero&&p.t==='side'&&p.step===1&&p.b===x?p.a:-1;if(y>=0&&d[y]>d[x]+1){d[y]=d[x]+1;q.push(y)}}}return d};
+  /* treasure only ever moves down a pin, Pip can also walk back across a level opening: the meeting distance is the
+     fewest pins between them through any chamber both can reach */
+  const DH=ch.map((_,i)=>walk(i,1)),DG=ch.map((_,i)=>walk(i,0)),M=[];let mx=0;
+  for(let x=0;x<n;x++)for(let y=0;y<n;y++)if(x!==y){let m=1e9;for(let k=0;k<n;k++)m=Math.min(m,DH[x][k]+DG[y][k]);if(m<1e9){M.push([x,y,m]);mx=Math.max(mx,m)}}
+  const pr=M.filter(q=>q[2]>=mx-P.far+1);if(!pr.length)return null;
+  const[hx,gx]=pr[ri(0,pr.length-1)];ord.splice(ord.indexOf(hx),1);ord.splice(ord.indexOf(gx),1);ord.unshift(hx,gx)}
+ ch[ord[0]].c.hero=1;ch[ord[1]].c.gold=1;items.forEach((k,j)=>ch[ord[j+2]].c[k]=1);
  if(P.vent){const v=ord.slice(2+items.length).filter(i=>!ch.some(o=>o.col===ch[i].col&&o.bot===ch[i].top));if(!v.length)return null;ch[v[0]].vent=1}
  if(P.lock){const a=ri(0,pins.length-1);let b=ri(0,pins.length-2);if(b>=a)b++;pins[a].lock=b}
  const lv={nC:P.cols,ch,pins,mirror:false};if(!geo(lv))return null;return lv}
 /* seeds found offline by searching gen() with the solver for each level's dials (see params) */
 const SEEDS=[1831498,11043504,3459311,909268416,318164789,3011165,863051840,541756462,77554810,37771963,2114947361,421008467,187297229,454882448,162348878,343387,2473672771,641130326,976478428,2128592190];
-function build(L,mirror){const k=L<=20?L:11+(L-21)%10,lv=gen(SEEDS[k-1],params(k));
+/* Big levels found offline the same way, with paramsBig: [seed, fewest pulls]. Their search used a breadth-first
+   shortest win and 2000 random playouts for the odds instead of the full solver (see paramsBig) */
+const BIG=[[1470166734,2],[4088861782,3],[1905105746,4],[1872850896,4],[828251125,5],[409699319,5],[3632554671,5],[2930823822,6],[2448954433,6],[3319756375,6],[1677484946,7],[4196817606,7],[4262923056,7],[1904496051,7],[3387462817,7],[333325754,8],[3621516714,8],[464769388,8],[1252078752,8],[3798634559,9]];
+function build(L,mirror){const k=L<=20?L:11+(L-21)%10,lv=BIG_?gen(BIG[k-1][0],paramsBig(k)):gen(SEEDS[k-1],params(k));
  if(mirror){lv.mirror=true;for(const h of lv.ch)h.col=lv.nC-1-h.col;if(!geo(lv)){lv.mirror=false;for(const h of lv.ch)h.col=lv.nC-1-h.col;geo(lv)}}return lv}
 const fresh=lv=>({c:lv.ch.map(h=>({...h.c})),out:lv.pins.map(()=>0)});
 
@@ -291,15 +327,17 @@ const TAGS={2:{l:'LAVA',w:'WATER'},4:{mon:'MONSTER'},6:{gas:'GAS'},12:{rock:'BOU
 function arrow(g,x1,y1,x2,y2,col,w=5){const a=Math.atan2(y2-y1,x2-x1),hx=x2-Math.cos(a)*w*1.6,hy=y2-Math.sin(a)*w*1.6;g.lineCap='round';g.lineJoin='round';
  const body=()=>{g.beginPath();g.moveTo(x1,y1);g.lineTo(hx,hy);g.stroke();g.beginPath();g.moveTo(x2,y2);g.lineTo(hx-Math.sin(a)*w*1.25,hy+Math.cos(a)*w*1.25);g.lineTo(hx+Math.sin(a)*w*1.25,hy-Math.cos(a)*w*1.25);g.closePath();g.fill();g.stroke()};
  g.strokeStyle=INK;g.fillStyle=INK;g.lineWidth=w+4;body();g.strokeStyle=col;g.fillStyle=col;g.lineWidth=w;body()}
-const k8=L=>L===8;const LH_=u=>30*Math.pow(u,.8),AS=1.25,CSZ=1.2;                 /* liquid depth in pixels for u units */
+const k8=L=>L===8;const LH_=u=>30*LQ*Math.pow(u,.8);                 /* liquid depth in pixels for u units */
 const Game={
- bestLine(){const m=store.get('pinsStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?clamp(arc.level*2,2,18):store.get('pinsLevel',1);this.mirror=arc?Math.random()<.5:this.level>20&&Math.floor((this.level-21)/10)%2===0;this.setup()},
- setup(){const lv=this.lv=build(this.level,this.mirror);this.bg=mkBG(lv);coinSprites();
-  this.st=fresh(lv);this.memo=new Map();this.sol=analyse(lv,this.st,this.memo);this.par=this.sol.len;
+ bestLine(){const m=store.get(AP.big&&AP.big()?'pinsStarsBig':'pinsStars',{});let n=0;for(const k in m)n+=m[k];return n?'★ '+n:''},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lk=this.big&&AP.lvKey?AP.lvKey('pins'):'pinsLevel';
+  this.level=arc?clamp(arc.level*2,2,18):store.get(this.lk,1);this.mirror=arc?Math.random()<.5:this.level>20&&Math.floor((this.level-21)/10)%2===0;this.setup()},
+ setup(){layout(this.big);const lv=this.lv=build(this.level,this.mirror);this.bg=mkBG(lv);coinSprites();
+  this.st=fresh(lv);this.memo=new Map();this.dead=new Set();
+  if(this.big)this.par=BIG[(this.level<=20?this.level:11+(this.level-21)%10)-1][1];else{this.sol=analyse(lv,this.st,this.memo);this.par=this.sol.len}
   this.tc=this.st.c;this.dp=lv.ch.map(h=>({w:h.c.w,l:h.c.l,stone:h.c.stone,gas:h.c.gas,slosh:0}));
   this.pv=lv.pins.map(()=>({st:0,t:0,wig:0,un:0}));
-  Object.assign(this,{t:0,queue:[],cur:null,pend:null,pulls:0,end:null,endT:0,shake:0,idle:0,blobs:[],ems:[],later:[],hold:lv.ch.map(()=>0),coinN:0,done:false,flash:0,press:-1,hov:-1,doom:null,doomT:0,pvw:null});
+  Object.assign(this,{chk:false,t:0,queue:[],cur:null,pend:null,pulls:0,end:null,endT:0,shake:0,idle:0,blobs:[],ems:[],later:[],hold:lv.ch.map(()=>0),coinN:0,done:false,flash:0,press:-1,hov:-1,doom:null,doomT:0,pvw:null});
   this.fx=new FX();this.fxS=new FX();this.act=[];
   lv.ch.forEach((h,i)=>{const c=h.c;
    if(c.hero)this.hero=this.mk('hero',i);
@@ -309,12 +347,12 @@ const Game={
   for(const a of this.act){const[x,y]=this.rest(a);a.x=x;a.y=y}
   hud('Pin Drop','','');dock(null);this.hudLine()},
  mk(kind,ch,o){const a=Object.assign({kind,ch,x:0,y:0,vy:0,path:[],delay:0,face:1,walk:0,die:0,gone:false},o);this.act.push(a);return a},
- hudLine(){setSub(this.arc?"":`Level ${this.level}`);const left=this.st.out.filter(o=>!o).length;setPill(`${left} ${left===1?'pin':'pins'} left`)},
+ hudLine(){setSub(this.arc?"":`${this.big?'Big · ':''}Level ${this.level}`);const left=this.st.out.filter(o=>!o).length;setPill(`${left} ${left===1?'pin':'pins'} left`)},
  floorY(i){return this.lv.ch[i].y1-LH_(this.dp[i].stone)*(this.dp[i].stone>0?1:0)},
  /* where an actor stands in its chamber: centred if alone, otherwise each kind has its own spot */
  rest(a,tc){tc=tc||this.tc;const h=this.lv.ch[a.ch],c=tc[a.ch],cw=this.lv.cw,fy=h.y1-(c.stone?LH_(c.stone):0);
   if(a.kind==='coin'){const per=cw>120?6:5;let r=0,k=a.slot,n=per;while(k>=n){k-=n;r++;n=Math.max(1,n-1)}
-   const crowd=c.hero+c.mon+c.rock>0?(c.hero?cw*.13:-cw*.1):0;return[h.cx+crowd+(k-(n-1)/2)*13.6,fy-7-r*11]}
+   const crowd=c.hero+c.mon+c.rock>0?(c.hero?cw*.13:-cw*.1):0;return[h.cx+crowd+(k-(n-1)/2)*CSP,fy-7-r*11]}
   const others=(c.gold?1:0)+(a.kind!=='hero'&&c.hero?1:0)+(a.kind!=='mon'&&c.mon?1:0)+(a.kind!=='rock'&&c.rock?1:0);
   const off=others?(a.kind==='hero'?-.3:a.kind==='mon'?.3:c.hero?.3:-.3):0;
   return[h.cx+off*cw,a.kind==='rock'?fy-14:fy]},
@@ -330,7 +368,8 @@ const Game={
   this.lv.pins.forEach((o,j)=>{if(o.lock===i)this.pv[j].un=1});
   /* a lost cause is not cut short: the player is told why and plays on to see it happen (an arcade round ends
      after the explanation); only a position with nothing left to pull ends as 'Out of reach' */
-  if(!r.end&&!analyse(this.lv,this.st,this.memo).win){const av=avail(this.lv,this.st).length;if(av&&!this.doom)r.doom=fates(this.lv,this.st);if(this.arc||!av)r.stuck=av?2:1}
+  const cw=r.end?true:this.big?canWin(this.lv,this.st,this.dead,40):analyse(this.lv,this.st,this.memo).win;this.chk=cw===null;
+  if(cw===false){const av=avail(this.lv,this.st).length;if(av&&!this.doom){r.doom=this.big?fates(this.lv,this.st,now()+45):fates(this.lv,this.st)}if(this.arc||!av)r.stuck=av?2:1}
   return true},
  key(k,on){if(on&&k>='1'&&k<='9'){const i=+k-1;if(i<this.lv.pins.length&&!this.st.out[i]&&!this.done&&this.t>=.5)this.tap(i);return true}},
  /* ---- playing back the steps the logic produced ---- */
@@ -454,13 +493,16 @@ const Game={
   this.fx.update(dt);this.fxS.update(dt);
   if(this.cur){this.cur.t+=dt;if(this.cur.t>=this.cur.dur&&(!moving||this.cur.t>2.8)&&!this.ems.length&&!this.later.length)this.cur=null}
   if(!this.cur&&this.queue.length&&!this.end){const s=this.queue.shift();if(s.stuck){this.cur=s;s.t=0;this.finish({win:false,why:'stuck',dead:s.stuck===2})}else this.start(s)}
+  /* Big: a dead-end check that ran out of time at the pull goes on here, once the pull has played out */
+  if(this.chk&&!this.busy()&&!this.done&&!this.doom){const c=canWin(lv,this.st,this.dead,6);if(c!==null)this.chk=false;
+   if(c===false&&avail(lv,this.st).length){this.doom=fates(lv,this.st,now()+25);this.doomT=0;this.hero.scared=1;S.rattle()}}
   if(this.end&&!this.done){this.endT+=dt;if(this.endT>(this.end.win?1.5:this.end.why==='stuck'?(this.arc&&this.doom?1.4:2.3):1.25)&&!this.cur)this.over()}
  },
  over(){this.done=true;const e=this.end;
   if(e.win){const st=this.pulls<=this.par?3:this.pulls<=this.par+1?2:1;
    if(this.arc){AP.arcade.end(true,70+st*40);return}
-   const m=store.get('pinsStars',{});m[this.level]=Math.max(st,m[this.level]||0);store.set('pinsStars',m);
-   const L=this.level;store.set('pinsLevel',L+1);
+   const sk=this.big?'pinsStarsBig':'pinsStars',m=store.get(sk,{});m[this.level]=Math.max(st,m[this.level]||0);store.set(sk,m);
+   const L=this.level;store.set(this.lk,L+1);
    modal({title:'Treasure!',stars:st,text:st===3?`Level ${L} solved in ${this.pulls} ${this.pulls===1?'pull':'pulls'}: the fewest possible.`:`Level ${L} solved in ${this.pulls} pulls. It can be done in ${this.par}.`,btns:[{t:'Next level',p:1,f:()=>{this.level=L+1;this.mirror=this.level>20&&Math.floor((this.level-21)/10)%2===0;this.setup()}},{t:'Menu',f:()=>location.hash=''}]})}
   else{if(this.arc){AP.arcade.end(false);return}const w=WHY[e.why];modal({title:w[0],text:w[1]+' Try a different order.',btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})}},
  draw(g){const lv=this.lv,t=this.t;g.save();
@@ -549,6 +591,6 @@ const Game={
   if(f2>=.9)for(let k=0;k<5;k++){const a=t*3+k*1.26;g.fillStyle='#ffe37a';dot(g,62+Math.cos(a)*22,140+Math.sin(a)*16,1.8)}
  }
 };
-Game._logic={pull,analyse,gen,params,build,fresh,avail,geo,SEEDS};
-AP.register('pins',Game,{title:'Pin Drop',blurb:'A tower cut in half, held together by sliding pins. Pull one and whatever it held back pours down: treasure, water, lava, gas, monsters. Get the gold to Pip the miner without cooking, gassing or feeding him. The whole puzzle is the order.'});
+Game._logic={pull,analyse,gen,params,paramsBig,build,fresh,avail,geo,SEEDS,BIG,layout,fates,canWin};
+AP.register('pins',Game,{big:true,title:'Pin Drop',blurb:'A tower cut in half, held together by sliding pins. Pull one and whatever it held back pours down: treasure, water, lava, gas, monsters. Get the gold to Pip the miner without cooking, gassing or feeding him. The whole puzzle is the order.'});
 })();

@@ -2,8 +2,9 @@
 /* FROST HAUL: steer a little plow through deep snow, stack logs on its back, feed the fire and thaw out the stranded. */
 (()=>{
 const{$,LW,LH,TAU,COL,rnd,rand,clamp,lerp,smooth,shuffle,store,shade,rr,dot,ell,label,sprite,blit,sfx,FX,toast,modal,hud,setSub,setPill,dock}=AP;
-const SS=1.5,CELL=10,Z=1.22,CY=420;          /* snow canvas scale, grid cell, camera zoom, plow's screen row */
+const CELL=10,Z=1.22,CY=420;          /* snow canvas scale, grid cell, camera zoom, plow's screen row */
 const BASE=150,TURN=4.4,SAFE=6,CAP=14,LOGH=8; /* speed, turn rate, safe stack, max stack, heat per log */
+const BIGDRAIN=.85;
 const VC=['#ff5d5d','#ffb21c','#a55eea','#2ed573','#ff7fb5','#2e86ff'];
 const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 
@@ -118,51 +119,52 @@ function thermo(g,heat,t,pulse){
 
 const Plow={
  bestLine(){const s=store.get('plowStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(arc.level*2-1,15):store.get('plowLevel',1);this.setup()},
+ lk(){return AP.lvKey?AP.lvKey('plow'):'plowLevel'},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.level=arc?Math.min(arc.level*2-1,15):store.get(this.lk(),1);this.setup()},
  mk(w,h,s){const c=document.createElement('canvas');c.width=Math.ceil(w*s);c.height=Math.ceil(h*s);const g=c.getContext('2d');g.scale(s,s);return g},
  setup(){
   /* difficulty dials: map size, people, drain, starting heat, thick ice (4+), cold snaps (6+), deep drifts (8+), fewer handy log piles */
-  const L=this.level,Ls=Math.min(L,20),k=this.arc?Math.min(Ls,8):Ls<=12?Ls:12+(Ls-12)*.5,WW=this.WW=900+k*13,WH=this.WH=1340+k*32;
+  const L=this.level,Ls=Math.min(L,20),k=this.arc?Math.min(Ls,8):Ls<=12?Ls:12+(Ls-12)*.5,B=!!this.big,M=B?1.38:1,SS=this.SS=B?1:1.5,WW=this.WW=Math.round((900+k*13)*M),WH=this.WH=Math.round((1340+k*32)*M); /* Big mode: about twice the field, more people, logs and hazards */
   this.snapEvery=L>=6?Math.max(17,30-(Ls-6)*.95):0;this.snapT=this.snapEvery*.8;this.snap=0;this.snapMul=1.3+(Ls-6)*.035;this.snapWarn=false;this.deepT=0;this.deepHit=0;
   this.t=0;this.over=false;this.home=-1;this.dead=0;this.won=0;this.joy=null;this.keys={};this.intro=1.8;this.banner=0;this.bannerTxt='';
   this.fx=new FX();this.fxS=new FX();this.fly=[];this.flare=0;this.pulse=0;this.freshT=0;this.dropT=0;this.fullT=0;this.warnT=0;this.sprayT=0;this.delivered=0;this.crackT=0;
-  this.heat=Math.max(52,72-5*(L-1));this.drain=.95+.24*Math.min(L-1,4)+.006*Math.max(0,Ls-5)+.008*Math.min(Math.max(0,L-20),15);
+  this.heat=Math.max(52,72-5*(L-1));this.drain=(B?BIGDRAIN:1)*(.95+.24*Math.min(L-1,4)+.006*Math.max(0,Ls-5)+.008*Math.min(Math.max(0,L-20),15));
   const F=this.F={x:WW/2,y:WH/2};
   this.wr=62+this.heat*1.25;this.meltR=0;
   /* --- snow + ground layers --- */
   const gT=this.gT=this.mk(WW,WH,SS),gS=this.gS=this.mk(WW,WH,SS),gG=this.gG=this.mk(WW,WH,1);
   gT.fillStyle='#e7f0fb';gT.fillRect(0,0,WW,WH);
-  for(let i=0;i<340;i++){const x=rand(0,WW),y=rand(0,WH),r=rand(22,70),w=i%3===0;const gr=gT.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,w?'rgba(255,255,255,.75)':'rgba(190,214,242,.42)');gr.addColorStop(1,w?'rgba(255,255,255,0)':'rgba(190,214,242,0)');gT.fillStyle=gr;gT.beginPath();gT.ellipse(x,y,r*1.5,r*.7,rand(-.3,.3),0,TAU);gT.fill()}
-  gT.fillStyle='rgba(255,255,255,.9)';for(let i=0;i<900;i++)gT.fillRect(rand(0,WW),rand(0,WH),1.2,1.2);
-  gT.strokeStyle='rgba(160,195,235,.3)';gT.lineWidth=1.4;gT.lineCap='round';for(let i=0;i<110;i++){const x=rand(0,WW),y=rand(0,WH),w=rand(14,40);gT.beginPath();gT.moveTo(x,y);gT.quadraticCurveTo(x+w/2,y-rand(3,7),x+w,y);gT.stroke()}
+  for(let i=0;i<340*M*M;i++){const x=rand(0,WW),y=rand(0,WH),r=rand(22,70),w=i%3===0;const gr=gT.createRadialGradient(x,y,0,x,y,r);gr.addColorStop(0,w?'rgba(255,255,255,.75)':'rgba(190,214,242,.42)');gr.addColorStop(1,w?'rgba(255,255,255,0)':'rgba(190,214,242,0)');gT.fillStyle=gr;gT.beginPath();gT.ellipse(x,y,r*1.5,r*.7,rand(-.3,.3),0,TAU);gT.fill()}
+  gT.fillStyle='rgba(255,255,255,.9)';for(let i=0;i<900*M*M;i++)gT.fillRect(rand(0,WW),rand(0,WH),1.2,1.2);
+  gT.strokeStyle='rgba(160,195,235,.3)';gT.lineWidth=1.4;gT.lineCap='round';for(let i=0;i<110*M*M;i++){const x=rand(0,WW),y=rand(0,WH),w=rand(14,40);gT.beginPath();gT.moveTo(x,y);gT.quadraticCurveTo(x+w/2,y-rand(3,7),x+w,y);gT.stroke()}
   const sg=gS.createLinearGradient(0,0,0,WH);sg.addColorStop(0,'#6d9dd2');sg.addColorStop(1,'#5f90c8');gS.fillStyle=sg;gS.fillRect(0,0,WW,WH);
   gG.fillStyle='#a9c8e8';gG.fillRect(0,0,WW,WH);
-  for(let i=0;i<260;i++){gG.fillStyle=i%2?'rgba(255,255,255,.22)':'rgba(120,160,210,.25)';gG.beginPath();gG.ellipse(rand(0,WW),rand(0,WH),rand(10,40),rand(3,9),rand(-.4,.4),0,TAU);gG.fill()}
+  for(let i=0;i<260*M*M;i++){gG.fillStyle=i%2?'rgba(255,255,255,.22)':'rgba(120,160,210,.25)';gG.beginPath();gG.ellipse(rand(0,WW),rand(0,WH),rand(10,40),rand(3,9),rand(-.4,.4),0,TAU);gG.fill()}
   this.cols=Math.ceil(WW/CELL);this.rows=Math.ceil(WH/CELL);this.grid=new Uint8Array(this.cols*this.rows);
   this.melt(this.wr);
   /* --- player --- */
   const p=this.p={x:F.x,y:F.y+84,a:Math.PI/2,v:0,snow:1,tip:0,om:0,stack:[],bob:0};p.lx=p.x;p.ly=p.y;p.px=p.x;p.py=p.y;p.trail=[{x:p.x,y:p.y}];this.told=false;
   this.cam={x:p.x,y:p.y};
   /* --- stranded folk --- */
-  const nV0=L<3?3:L<5?4:L<9?5:L<14?6:7,nV=this.arc?Math.min(nV0,4):nV0,a0=rand(0,TAU),thick=L<4?0:Math.min(5,nV-1,1+Math.floor((L-4)/3)),near=lerp(.9,1,Math.min(1,(L-1)/6));
+  const nV0=L<3?3:L<5?4:L<9?5:L<14?6:7,nV=this.arc?Math.min(nV0,4):B?Math.round(nV0*1.6):nV0,a0=rand(0,TAU),thick=L<4?0:Math.min(B?8:5,nV-1,Math.round((1+Math.floor((L-4)/3))*(B?1.6:1))),near=lerp(.9,1,Math.min(1,(L-1)/6));
   this.vils=[];
-  for(let i=0;i<nV;i++){const a=a0+(i+rand(-.25,.25))/nV*TAU,u=lerp(.62,1,(i%3)/2*.6+rand(0,.4));
+  for(let i=0;i<nV;i++){const a=a0+(i+rand(-.25,.25))/nV*TAU,u=lerp(B?.45:.62,1,(i%3)/2*.6+rand(0,.4));
    const x=F.x+Math.cos(a)*(WW/2-105)*u*near,y=F.y+Math.sin(a)*(WH/2-125)*u*near,hp=i<thick?2.2:1;
    this.vils.push({x,y,c:(i+rnd(0,5))%6,hp,max:hp,st:0,shake:0,slot:i,ph:rand(0,TAU),bob:0})}
   /* --- obstacles --- */
   this.obs=[];this.deco=[];
   const free=(x,y,d)=>Math.hypot(x-F.x,y-F.y)>170&&this.vils.every(v=>Math.hypot(x-v.x,y-v.y)>d)&&this.obs.every(o=>Math.hypot(x-o.x,y-o.y)>d);
-  for(let i=0,tr=0;i<14+Ls*2&&tr<600;tr++){const x=rand(100,WW-100),y=rand(100,WH-100);if(!free(x,y,58))continue;const pine=i%3!==0;this.obs.push({x,y,r:pine?9:14,k:pine?'pine':'rock',sc:pine?rand(.9,1.25):rand(.85,1.2)});i++}
+  for(let i=0,tr=0;i<(14+Ls*2)*(B?1.9:1)&&tr<900;tr++){const x=rand(100,WW-100),y=rand(100,WH-100);if(!free(x,y,58))continue;const pine=i%3!==0;this.obs.push({x,y,r:pine?9:14,k:pine?'pine':'rock',sc:pine?rand(.9,1.25):rand(.85,1.2)});i++}
   for(let x=18;x<WW;x+=rand(26,40))for(const yy of[rand(8,46),rand(52,74),WH-rand(4,30),WH-rand(40,62)])this.deco.push({x:x+rand(-8,8),y:yy,sc:rand(.95,1.4)});
   for(let y=80;y<WH-60;y+=rand(24,36))for(const xx of[rand(6,34),rand(40,62),WW-rand(6,34),WW-rand(40,62)])this.deco.push({x:xx,y:y+rand(-8,8),sc:rand(.95,1.4)});
   /* --- logs: neat timber stacks and loose scatters --- */
   this.logs=[];
   const pile=(x,y)=>{const n=rnd(4,7),neat=Math.random()<.5,a=rand(0,Math.PI);for(let j=0;j<n;j++){const lx=neat?x+Math.cos(a+Math.PI/2)*(j-(n-1)/2)*9:x+rand(-26,26),ly=neat?y+Math.sin(a+Math.PI/2)*(j-(n-1)/2)*9:y+rand(-22,22);this.logs.push({x:lx,y:ly,rot:neat?a+rand(-.06,.06):rand(0,Math.PI),z:0,vz:0,cd:0,snow:true})}};
-  for(let i=0,nn=L<3?3:L<5?2:L<9?1:0;i<nn;i++){const a=a0+1+i*TAU/nn+rand(-.3,.3),d=rand(215,265);pile(F.x+Math.cos(a)*d,F.y+Math.sin(a)*d*1.1)}
-  for(let i=0,tr=0;i<10&&tr<500;tr++){const x=rand(110,WW-110),y=rand(110,WH-110);if(Math.hypot(x-F.x,y-F.y)<300||!free(x,y,60))continue;pile(x,y);i++}
+  for(let i=0,nn=(L<3?3:L<5?2:L<9?1:0)+(B?1:0);i<nn;i++){const a=a0+1+i*TAU/nn+rand(-.3,.3),d=rand(215,265);pile(F.x+Math.cos(a)*d,F.y+Math.sin(a)*d*1.1)}
+  for(let i=0,tr=0;i<(B?19:10)&&tr<700;tr++){const x=rand(110,WW-110),y=rand(110,WH-110);if(Math.hypot(x-F.x,y-F.y)<300||!free(x,y,60))continue;pile(x,y);i++}
   this.logs=this.logs.filter(l=>this.obs.every(o=>Math.hypot(l.x-o.x,l.y-o.y)>o.r+16));
   /* --- deep drifts: heavy snow that bogs the plow down --- */
-  for(let i=0,tr=0,nd=L>=8?Math.min(10,Math.round(2+(Ls-8)*.7)):0;i<nd&&tr<300;tr++){const x=rand(130,WW-130),y=rand(130,WH-130),r=rand(55,85);if(Math.hypot(x-F.x,y-F.y)<r+215)continue;i++;
+  for(let i=0,tr=0,nd=L>=8?Math.round(Math.min(10,2+(Ls-8)*.7)*(B?1.8:1)):0;i<nd&&tr<300;tr++){const x=rand(130,WW-130),y=rand(130,WH-130),r=rand(55,85);if(Math.hypot(x-F.x,y-F.y)<r+215)continue;i++;
    for(let j=0;j<9;j++){const a=j/9*TAU,q=j?r*.55:0,bx=x+Math.cos(a)*q,by=y+Math.sin(a)*q*.8,br=r*(j?.52:.8);const gr=gT.createRadialGradient(bx-br*.25,by-br*.35,br*.1,bx,by,br);gr.addColorStop(0,'#ffffff');gr.addColorStop(.55,'rgba(214,230,250,.96)');gr.addColorStop(1,'rgba(150,186,232,.9)');gT.fillStyle=gr;gT.beginPath();gT.ellipse(bx,by,br,br*.82,0,0,TAU);gT.fill()}
    gT.strokeStyle='rgba(110,150,210,.5)';gT.lineWidth=1.6;for(let j=0;j<7;j++){const bx=x+rand(-r*.6,r*.6),by=y+rand(-r*.5,r*.5);gT.beginPath();gT.moveTo(bx-9,by);gT.quadraticCurveTo(bx,by-8,bx+9,by);gT.stroke()}
    const c0=Math.max(0,Math.floor((x-r)/CELL)),c1=Math.min(this.cols-1,Math.floor((x+r)/CELL)),r0=Math.max(0,Math.floor((y-r)/CELL)),r1=Math.min(this.rows-1,Math.floor((y+r)/CELL));
@@ -277,9 +279,9 @@ const Plow={
   modal({title:'The fire went out',text:`${left} still out in the cold. Bring logs back before the thermometer hits the bottom.`,btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  win(){this.over=true;this.joy=null;this.won=.9;sfx.win();this.fxS.confetti();this.flare=1},
  winEnd(){const h=Math.round(this.heat);if(this.arc){AP.arcade.end(true,80+h);return}
-  const stars=h>=55?3:h>=28?2:1;store.set('plowStars',Math.max(stars,store.get('plowStars',0)));this.level++;store.set('plowLevel',this.level);
+  const stars=h>=55?3:h>=28?2:1;store.set('plowStars',Math.max(stars,store.get('plowStars',0)));this.level++;store.set(this.lk(),this.level);
   modal({title:'Everyone is home!',stars,text:`All ${this.vils.length} thawed out with the fire at ${h}% and ${this.delivered} logs burned.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
- layer(g,c,x0,y0,x1,y1,dx,dy){const vx=Math.max(0,x0-dx),vy=Math.max(0,y0-dy),vw=Math.min(this.WW,x1-dx)-vx,vh=Math.min(this.WH,y1-dy)-vy;if(vw>0&&vh>0)g.drawImage(c.canvas,vx*SS,vy*SS,vw*SS,vh*SS,vx+dx,vy+dy,vw,vh)},
+ layer(g,c,x0,y0,x1,y1,dx,dy){const vx=Math.max(0,x0-dx),vy=Math.max(0,y0-dy),vw=Math.min(this.WW,x1-dx)-vx,vh=Math.min(this.WH,y1-dy)-vy;if(vw>0&&vh>0){const SS=c.canvas.width/this.WW;g.drawImage(c.canvas,vx*SS,vy*SS,vw*SS,vh*SS,vx+dx,vy+dy,vw,vh)}},
  drawPlow(g,x,y,a,stack,t,tip,bob){
   const ca=Math.cos(a),sa=Math.sin(a);
   g.save();g.translate(x+4,y+7);g.rotate(a);g.fillStyle='rgba(30,60,110,.26)';rr(g,-21,-17,40,34,7);g.fill();rr(g,17,-26,16,52,7);g.fill();g.restore();
@@ -347,9 +349,9 @@ const Plow={
   if(!this.over||this.won>0){for(const v of this.vils)if(v.st===0)arrow(v.x,v.y,v.c);arrow(F.x,F.y,'fire',this.heat<25?'#2e5fa8':'#3a2416')}
   thermo(g,this.heat,t,Math.max(0,this.pulse));
   /* who is still out there */
-  const nV=this.vils.length,cw=34,gap=6,tx0=(LW-(nV*cw+(nV-1)*gap))/2;
+  const nV=this.vils.length,gap=nV>8?4:6,cw=Math.min(34,Math.floor((LW-20-(nV-1)*gap)/nV)),tx0=(LW-(nV*cw+(nV-1)*gap))/2;
   this.vils.forEach((v,i)=>{const x=tx0+i*(cw+gap),y=62,ok=v.st===2;g.fillStyle='rgba(20,40,80,.2)';rr(g,x,y+3,cw,cw,11);g.fill();g.fillStyle=ok?'#3ddc6a':v.st?'#ffd23f':'#fff';rr(g,x,y,cw,cw,11);g.fill();
-   g.save();rr(g,x+3,y+3,cw-6,cw-6,8.5);g.clip();g.fillStyle=ok?'#e9fff0':v.st?'#fff7da':'#cfe9ff';g.fillRect(x,y,cw,cw);blit(g,S.vil[v.c],x+cw/2,y+cw+8,1.45);if(v.st===0){g.fillStyle='rgba(110,190,255,.55)';g.fillRect(x,y,cw,cw);g.strokeStyle='rgba(255,255,255,.8)';g.lineWidth=2;g.beginPath();g.moveTo(x+6,y+cw);g.lineTo(x+cw-8,y);g.moveTo(x+15,y+cw);g.lineTo(x+cw,y+8);g.stroke()}g.restore()});
+   g.save();rr(g,x+3,y+3,cw-6,cw-6,8.5);g.clip();g.fillStyle=ok?'#e9fff0':v.st?'#fff7da':'#cfe9ff';g.fillRect(x,y,cw,cw);blit(g,S.vil[v.c],x+cw/2,y+cw+8*cw/34,1.45*cw/34);if(v.st===0){g.fillStyle='rgba(110,190,255,.55)';g.fillRect(x,y,cw,cw);g.strokeStyle='rgba(255,255,255,.8)';g.lineWidth=2;g.beginPath();g.moveTo(x+6,y+cw);g.lineTo(x+cw-8,y);g.moveTo(x+15,y+cw);g.lineTo(x+cw,y+8);g.stroke()}g.restore()});
   if(this.heat<22&&!this.over){g.globalAlpha=.6+.4*Math.sin(t*9);label(g,'FEED THE FIRE!',LW/2,this.snap>0?154:128,21,'#ff5a4d','#fff',5);g.globalAlpha=1}
   if(this.joy){const j=this.joy,dx=j.x-j.sx,dy=j.y-j.sy,m=Math.hypot(dx,dy),k=m>34?34/m:1;
    g.fillStyle='rgba(40,80,140,.14)';dot(g,j.sx,j.sy,38);g.strokeStyle='rgba(255,255,255,.85)';g.lineWidth=3;g.beginPath();g.arc(j.sx,j.sy,38,0,TAU);g.stroke();
@@ -376,5 +378,5 @@ const Plow={
   g.restore();
  }
 };
-AP.register('plow',Plow,{title:'Frost Haul',blurb:'Drag to steer the plow through deep snow (arrow keys work too). Stack logs on its back, haul them to the fire to push the thermometer up, and thaw out everyone stranded before the fire dies.'});
+AP.register('plow',Plow,{title:'Frost Haul',big:true,blurb:'Drag to steer the plow through deep snow (arrow keys work too). Stack logs on its back, haul them to the fire to push the thermometer up, and thaw out everyone stranded before the fire dies.'});
 })();

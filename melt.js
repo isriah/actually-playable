@@ -4,6 +4,8 @@
 const{$,LW,LH,TAU,COL,rnd,rand,clamp,lerp,smooth,shuffle,store,shade,rr,dot,ell,label,sprite,blit,sfx,FX,toast,modal,hud,setSub,setPill,dock}=AP;
 const K=.78,CY=450;                /* ground foreshortening, and the screen row the camera keeps the player near */
 const RANGE=92,SPEED=138,BURN=4,TANK=100;
+const BSL=[1.25,.016],TANKB=[160];
+const isBig=()=>!!(AP.big&&AP.big()),lvKey=()=>AP.lvKey?AP.lvKey('melt'):'meltLevel';
 const SLK=[1.75,.1,.028,.9],FUL=[2.3,.12,.02,1.3];
 const PRI={person:0,fuel:1,stove:2,hut:3};
 const DIM={person:{w:36,d:28,h:62},fuel:{w:54,d:42,h:44},stove:{w:54,d:44,h:66},hut:{w:92,d:66,h:80}};
@@ -150,12 +152,16 @@ function drawPlayer(g,x,sy,face,aim,ph,moving,t){
  g.restore()}
 
 const Melt={
- bestLine(){const s=store.get('meltStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
+ bestLine(){const s=store.get(isBig()?'meltStarsBig':'meltStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
   /* arcade rounds climb the same curve one and a half levels at a time and stop at level 14, with a smaller crowd so rounds stay short */
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(14,Math.round(1+(arc.level-1)*1.5)):store.get('meltLevel',1);this.setup()},
+ begin(arc){this.arc=arc||null;this.level=arc?Math.min(14,Math.round(1+(arc.level-1)*1.5)):store.get(lvKey(),1);this.setup()},
  /* every difficulty dial in one place; each moves a little per level so no two neighbours differ by much */
- curve(L,A){const l=Math.min(L,20)+Math.max(0,L-20)*.15,M=Math.min(A?8:12,5+Math.floor(l*.4));
-  return{M,allow:L<=2?2:1,                       /* people sealed in, and how many you may lose */
+ curve(L,A,B){const l=Math.min(L,20)+Math.max(0,L-20)*.15,M=Math.min(A?8:12,5+Math.floor(l*.4));
+  const C=this.curveS(L,A,l,M);if(!B)return C;
+  /* Big: a village about twice the area with a bit over twice of everything in it; the per-level dials are the Small ones */
+  const MB=Math.round(M*2.2);return Object.assign(C,{M:MB,allow:C.allow+2,thick:Math.min(Math.floor(MB/2),C.thick*2),swaps:C.swaps*2,nS:C.nS*2,nH:C.nH*2,deep:C.deep*2,WW:1100,WH:Math.round(C.WH*1.45),slack:C.slack*(BSL[0]-BSL[1]*l),cols:6})},
+ curveS(L,A,l,M){
+  return{M,WW:760,cols:4,allow:L<=2?2:1,                       /* people sealed in, and how many you may lose */
    slack:Math.max(SLK[3],SLK[0]-SLK[1]*Math.min(l,6)-SLK[2]*Math.max(0,l-6)),base:Math.max(8,17-Math.min(l,6)-.2*Math.max(0,l-6)), /* countdown = base + route time x slack */
    hp:4.4+l*.09,thick:L<5?0:Math.min(5,Math.floor(M/2),Math.floor((l-1)/3)), /* ice thickness; double-thick pillars from level 5 */
    swaps:Math.min(4,Math.floor((l+1)/3)),reach:L<4?1:L<9?2:3,             /* countdowns shuffled out of walking order */
@@ -164,40 +170,40 @@ const Melt={
    deep:L<7?0:Math.min(6,2+Math.floor((l-7)/3)),  /* deep-snow patches that slow you, from level 7 */
    WH:1150+Math.min(l,22)*(A?26:36)}},
  setup(){
-  const L=this.level,A=!!this.arc,WW=this.WW=760;
-  const C=this.curve(L,A),M=C.M,WH=this.WH=C.WH;
+  const L=this.level,A=!!this.arc,B=this.big=!A&&isBig();
+  const C=this.curve(L,A,B),M=C.M,WH=this.WH=C.WH,WW=this.WW=C.WW,cols=C.cols;
   this.allow=C.allow;this.need=M-this.allow;
   const nF=1+Math.floor(M/4),nS=C.nS,nH=C.nH;
   Object.assign(this,{t:0,over:false,endT:0,endWin:false,joy:null,keys:{},banner:0,bannerTxt:'',intro:1.8,fuel:TANK,fuelPop:0,dry:false,saved:0,lost:0,lastTick:-1,
    blocks:[],people:[],puds:[],logs:[],decor:[],fol:[],trail:[],fl:[],steps:[],stepD:0,flAcc:0,stAcc:0,tg:null});
-  this.fx=new FX();this.fxS=new FX();
+  this.fx=new FX();this.fxS=new FX();this.fuel=this.tank=B?TANKB[0]:TANK;
   const p=this.p={x:WW/2,y:WH-175,face:1,aim:null,ph:0,moving:false,vx:0,vy:0};this.cam={x:WW/2,y:clamp(p.y,436,WH-372)};
   this.camp={x:WW/2-66,y:WH-150,R:58};
   /* scatter everything over a jittered grid so nothing overlaps */
-  const rows=Math.floor((WH-400)/175),cells=[];for(let r=0;r<rows;r++)for(let c=0;c<4;c++)cells.push({c,r,x:125+c*170+rand(-36,36),y:150+r*175+rand(-42,42)});
+  const rows=Math.floor((WH-400)/175),cells=[];for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)cells.push({c,r,x:125+c*170+rand(-36,36),y:150+r*175+rand(-42,42)});
   shuffle(cells);const take=f=>{const i=f?Math.max(0,cells.findIndex(f)):0;return cells.splice(i,1)[0]};
   const mk=(k,cell)=>{const b=Object.assign(mkIce(k),{x:cell.x,y:cell.y,st:'ice',pop:0,shake:0,heat:0,hx:0,R:0,warm:false});b.r=b.w*.46;
    b.max=b.hp=k==='person'?C.hp+rand(0,1):k==='fuel'?3.4:k==='stove'?6.5:10.5+Math.min(L,20)*.2;b.pud=mkPud(b.x,b.y+4);this.puds.push(b.pud);this.blocks.push(b);return b};
-  for(let i=0;i<nS;i++)mk('stove',take(q=>q.c>0&&q.c<3&&q.r>0&&q.r<rows-1));
+  for(let i=0;i<nS;i++)mk('stove',take(q=>q.c>0&&q.c<cols-1&&q.r>0&&q.r<rows-1));
   for(let i=0;i<nH;i++)mk('hut',take());
   mk('fuel',take(q=>q.r>=rows-2));for(let i=1;i<nF;i++)mk('fuel',take());
   for(let i=0;i<M&&cells.length;i++){const b=mk('person',take());b.v=i%COATS.length;this.people.push(b)}
   for(const b of shuffle(this.people.slice()).slice(0,C.thick)){b.thick=true;b.max=b.hp=b.max*1.75;b.w*=1.28;b.h*=1.1;b.d*=1.25;b.r=b.w*.46}
-  const need=this.people.reduce((a,b)=>a+b.max,0)*BURN;let nL=clamp(Math.ceil((need*C.fuel-TANK-45*nF)/22),1,9);
+  const need=this.people.reduce((a,b)=>a+b.max,0)*BURN;let nL=clamp(Math.ceil((need*C.fuel-this.tank-45*nF)/22),1,B?22:9);
   while(nL-->0&&cells.length){const q=take();this.logs.push({x:q.x,y:q.y,bob:rand(0,6)})}
   this.deep=[];for(let i=0,tr=0;i<C.deep&&tr<60;tr++){const d={x:rand(120,WW-120),y:rand(140,WH-330),rx:rand(62,96),ry:rand(46,70),sd:rand(0,9)};
    if(this.deep.some(o=>Math.hypot(o.x-d.x,o.y-d.y)<150)||this.blocks.some(b=>Math.hypot(b.x-d.x,b.y-d.y)<d.rx*.55))continue;this.deep.push(d);i++}
   for(const q of cells){if(Math.random()<.75){const n=rnd(1,3);for(let i=0;i<n;i++)this.decor.push({k:'tree',v:rnd(0,2),x:q.x+rand(-34,34),y:q.y+rand(-30,30),r:9})}else this.decor.push({k:'rock',x:q.x,y:q.y,r:13})}
   for(let x=14;x<WW;x+=44){this.decor.push({k:'tree',v:rnd(0,2),x:x+rand(-8,8),y:rand(18,52),r:0});this.decor.push({k:'tree',v:rnd(0,2),x:x+rand(-8,8),y:WH-rand(8,40),r:0})}
   for(let y=70;y<WH-50;y+=50){this.decor.push({k:'tree',v:rnd(0,2),x:rand(6,34),y:y+rand(-8,8),r:0});this.decor.push({k:'tree',v:rnd(0,2),x:WW-rand(6,34),y:y+rand(-8,8),r:0})}
-  this.drifts=[];for(let i=0;i<70;i++)this.drifts.push({x:rand(0,WW),y:rand(0,WH),w:rand(40,110),h:rand(10,22),l:Math.random()<.5});
+  this.drifts=[];for(let i=0;i<(B?150:70);i++)this.drifts.push({x:rand(0,WW),y:rand(0,WH),w:rand(40,110),h:rand(10,22),l:Math.random()<.5});
   this.flakes=[];for(let i=0;i<34;i++)this.flakes.push({x:rand(0,LW),y:rand(0,LH),s:rand(1,2.6),v:rand(22,55),ph:rand(0,6)});
   /* countdowns follow a sensible walking route with slack, then a couple get swapped so there are real choices */
   const left=this.people.slice(),order=[];let cx=p.x,cy=p.y,cum=0;
   while(left.length){let bi=0,bd=1e9;left.forEach((b,i)=>{const d=Math.hypot(b.x-cx,b.y-cy);if(d<bd){bd=d;bi=i}});const b=left.splice(bi,1)[0];cum+=bd/SPEED+b.max+1.6;b.tm=b.tm0=C.base+cum*C.slack+rand(0,6);cx=b.x;cy=b.y;order.push(b)}
   for(let n=0;n<C.swaps&&order.length>3;n++){const i=rnd(L<4?1:0,order.length-2),a=order[i],b=order[Math.min(order.length-1,i+rnd(1,C.reach))];[a.tm,b.tm]=[b.tm,a.tm];a.tm0=a.tm;b.tm0=b.tm}
   this.people=order;
-  hud('Big Thaw','Level '+L,this.pillTxt());dock(null);
+  hud('Big Thaw',(B?'Big · ':'')+'Level '+L,this.pillTxt());dock(null);
   if(A)return;
   if(L===1)toast('Drag to walk. Heat sprays by itself.');else if(L===2)toast('Thaw a hut: +12s on every countdown');else if(L===5)toast('Big pillars are double-thick ice');else if(L===7)toast('Deep snow slows you down');
  },
@@ -268,7 +274,7 @@ const Melt={
   if(!frozen.length)this.finish(this.saved>=this.need,'cold');
   else if(this.fuel<=0&&!this.logs.length&&!this.blocks.some(b=>b.st==='ice'&&b.warm&&(b.k==='fuel'||b.k==='person')))this.finish(this.saved>=this.need,'fuel');
  },
- addFuel(n,x,y){this.fuel=Math.min(TANK,this.fuel+n);this.fuelPop=1;this.dry=false;this.fx.text(x,y,'+'+n+' fuel','#ffd23f',17,1)},
+ addFuel(n,x,y){this.fuel=Math.min(this.tank,this.fuel+n);this.fuelPop=1;this.dry=false;this.fx.text(x,y,'+'+n+' fuel','#ffd23f',17,1)},
  melt(b,amt){
   const f0=b.hp/b.max;b.hp-=amt;const f1=b.hp/b.max;b.pud.R=(b.w*.5+16)*Math.pow(1-clamp(f1,0,1),.6)*1.15;
   for(const th of[.78,.56,.34,.14])if(f0>th&&f1<=th){sfx.tick();b.shake=.2;this.fx.burst(b.x,b.y*K-b.h*f1*.5,['#fff','#bfefff','#7fd6f7'],5,110)}
@@ -290,8 +296,8 @@ const Melt={
  win(){
   sfx.win();this.fxS.confetti();
   if(this.arc){AP.arcade.end(true,Math.min(200,70+this.saved*12+(this.lost?0:30)+Math.round(this.fuel/5)));return}
-  const stars=Math.max(1,3-this.lost);store.set('meltStars',Math.max(stars,store.get('meltStars',0)));this.level++;store.set('meltLevel',this.level);
-  modal({title:this.lost?'Village thawed':'Everyone made it!',stars,text:this.lost?`${this.saved} saved, ${this.lost} lost to the cold.`:`All ${this.saved} thawed out with ${Math.round(this.fuel)}% fuel left in the tank.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
+  const B=this.big,stars=B?(this.lost===0?3:this.lost*2<=this.allow?2:1):Math.max(1,3-this.lost),sk=B?'meltStarsBig':'meltStars';store.set(sk,Math.max(stars,store.get(sk,0)));this.level++;store.set(lvKey(),this.level);
+  modal({title:this.lost?'Village thawed':'Everyone made it!',stars,text:this.lost?`${this.saved} saved, ${this.lost} lost to the cold.`:`All ${this.saved} thawed out with ${Math.round(this.fuel/this.tank*100)}% fuel left in the tank.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  drawBlock(g,b,t){
   const fr=clamp(b.hp/b.max,0,1),sy=b.y*K;g.save();g.translate(b.x+(b.shake>0&&b.st==='ice'?Math.sin(t*80)*.9:0),sy);
   if(b.st==='free'){const u=b.pop>0?b.pop/.6:0,pp=1+Math.sin(u*Math.PI)*.24;
@@ -352,19 +358,19 @@ const Melt={
   g.restore();
   /* ---- screen space ---- */
   g.fillStyle='rgba(255,255,255,.85)';for(const f of this.flakes)dot(g,f.x,f.y,f.s);
-  const tg=g.createLinearGradient(0,0,0,140);tg.addColorStop(0,'rgba(226,240,251,.96)');tg.addColorStop(.5,'rgba(226,240,251,.78)');tg.addColorStop(1,'rgba(226,240,251,0)');g.fillStyle=tg;g.fillRect(0,0,LW,140);
-  const SX=x=>LW/2+x-c.x,SY=y=>CY+(y-c.y)*K,vis=(x,y)=>{const sx=SX(x),sy=SY(y);return sx>16&&sx<LW-16&&sy>130&&sy<LH-10};
+  const t2=this.people.length>13?27:0,tg=g.createLinearGradient(0,0,0,140+t2);tg.addColorStop(0,'rgba(226,240,251,.96)');tg.addColorStop(.5,'rgba(226,240,251,.78)');tg.addColorStop(1,'rgba(226,240,251,0)');g.fillStyle=tg;g.fillRect(0,0,LW,140+t2);
+  const SX=x=>LW/2+x-c.x,SY=y=>CY+(y-c.y)*K,vis=(x,y)=>{const sx=SX(x),sy=SY(y);return sx>16&&sx<LW-16&&sy>130+t2&&sy<LH-10};
   /* off-screen pointers: the two most urgent people, and fuel when the tank is low */
   const arr=this.people.filter(b=>b.st==='ice'&&!vis(b.x,b.y)).sort((a,b)=>a.tm-b.tm).slice(0,2).map(b=>({x:b.x,y:b.y,b}));
   if(this.fuel<35&&!this.over){let best=null,bd=1e9;for(const o of[...this.logs,...this.blocks.filter(b=>b.k==='fuel'&&b.st==='ice')]){const d=Math.hypot(o.x-p.x,o.y-p.y);if(d<bd){bd=d;best=o}}if(best&&!vis(best.x,best.y))arr.push({x:best.x,y:best.y,fuel:true})}
   const px=SX(p.x),py=SY(p.y)-20;
   if(!this.over)for(const a of arr){const an=Math.atan2(SY(a.y)-py,SX(a.x)-px),dx=Math.cos(an),dy=Math.sin(an);let k=1e9;
-   if(dx>0)k=Math.min(k,(LW-30-px)/dx);if(dx<0)k=Math.min(k,(30-px)/dx);if(dy>0)k=Math.min(k,(LH-38-py)/dy);if(dy<0)k=Math.min(k,(160-py)/dy);
+   if(dx>0)k=Math.min(k,(LW-30-px)/dx);if(dx<0)k=Math.min(k,(30-px)/dx);if(dy>0)k=Math.min(k,(LH-38-py)/dy);if(dy<0)k=Math.min(k,(160+t2-py)/dy);
    const bob=Math.sin(t*6)*3,red=a.b&&a.b.tm<=12;g.save();g.translate(px+dx*k+dx*bob,py+dy*k+dy*bob);
    g.fillStyle='rgba(30,50,90,.25)';dot(g,1,3,18);g.fillStyle=a.fuel?'#ffd23f':red?'#ff4757':'#fff';dot(g,0,0,18);g.save();g.rotate(an);g.beginPath();g.moveTo(27,0);g.lineTo(15,-8);g.lineTo(15,8);g.closePath();g.fill();g.restore();
    g.fillStyle='#22304d';dot(g,0,0,14);if(a.fuel)flame(g,0,8,.8,t);else label(g,Math.ceil(a.b.tm),0,.5,15,'#fff','',0);g.restore()}
   /* fuel gauge */
-  const fu=this.fuel/TANK,low=fu<.25,gx=52,gw=LW-76,gy=58,pp=Math.max(0,this.fuelPop);
+  const fu=this.fuel/this.tank,low=fu<.25,gx=52,gw=LW-76,gy=58,pp=Math.max(0,this.fuelPop);
   g.fillStyle='rgba(30,50,90,.22)';rr(g,gx-2,gy+1,gw+4,20,10);g.fill();g.fillStyle='#22304d';rr(g,gx-2,gy-2,gw+4,20,10);g.fill();
   g.fillStyle='#31446b';rr(g,gx+1,gy+1,gw-2,14,7);g.fill();
   if(fu>0){const fg=g.createLinearGradient(gx,0,gx+gw,0);if(low&&Math.sin(t*10)>0){fg.addColorStop(0,'#ff4757');fg.addColorStop(1,'#ff7a5c')}else{fg.addColorStop(0,'#ff6a1f');fg.addColorStop(1,'#ffd23f')}
@@ -372,8 +378,8 @@ const Melt={
   g.save();g.translate(30,gy+8);g.scale(1+pp*.3,1+pp*.3);g.fillStyle='#22304d';dot(g,0,0,17);flame(g,0,10,1.05,t);g.restore();
   label(g,this.fuel<=0?'EMPTY':'FUEL',gx+gw/2,gy+8.5,11,'#fff','rgba(34,48,77,.7)',3);
   /* everyone at a glance */
-  const n=this.people.length,cw=Math.min(34,(LW-40)/n),cx0=LW/2-(n-1)*cw/2;
-  this.people.forEach((b,i)=>{const x=cx0+i*cw,y=100,r=12;g.fillStyle='rgba(30,50,90,.22)';dot(g,x,y+2,r+2);
+  const n=this.people.length,per=n>13?Math.ceil(n/2):n,cw=Math.min(34,(LW-36)/per);
+  this.people.forEach((b,i)=>{const row=i<per?0:1,nr=row?n-per:per,x=LW/2-(nr-1)*cw/2+(i-row*per)*cw,y=100+row*27,r=Math.min(12,cw/2-2.4);g.fillStyle='rgba(30,50,90,.22)';dot(g,x,y+2,r+2);
    const sv=b.st==='free',ls=b.st==='lost';g.fillStyle=sv?'#3ddc6a':ls?'#8794a8':'#22304d';dot(g,x,y,r+2);
    if(sv){g.fillStyle=COATS[b.v][0];dot(g,x,y+1,r-1.5);g.fillStyle='#f6cfa6';dot(g,x,y-.5,6);g.fillStyle=COATS[b.v][1];g.beginPath();g.arc(x,y-1.5,6.4,Math.PI,TAU);g.fill();g.fillStyle='#2a1a10';dot(g,x-2.2,y+.6,.9);dot(g,x+2.2,y+.6,.9)}
    else if(ls){g.strokeStyle='#e6edf5';g.lineWidth=3;g.lineCap='round';g.beginPath();g.moveTo(x-4.5,y-4.5);g.lineTo(x+4.5,y+4.5);g.moveTo(x+4.5,y-4.5);g.lineTo(x-4.5,y+4.5);g.stroke()}
@@ -412,6 +418,6 @@ const Melt={
   g.restore();
  }
 };
-Melt._tune={SLK,FUL};
-AP.register('melt',Melt,{title:'Big Thaw',blurb:'Drag to walk your heat sprayer through a frozen village (arrow keys work too). It melts the nearest ice by itself: free the people before their countdowns run out, and keep the tank topped up with logs.'});
+Melt._tune={SLK,FUL,BSL,TANKB};
+AP.register('melt',Melt,{title:'Big Thaw',blurb:'Drag to walk your heat sprayer through a frozen village (arrow keys work too). It melts the nearest ice by itself: free the people before their countdowns run out, and keep the tank topped up with logs.',big:true});
 })();

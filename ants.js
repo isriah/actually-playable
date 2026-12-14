@@ -85,30 +85,45 @@ const ICON={wing:'<path d="M12 20c-1-6-4-9-9-10 0-4 3-6 6-5 2 .6 3 2.6 3 5 0-2.4
 const NOFX={add(){},puff(){},burst(){},text(){},ring(){},confetti(){},update(){},draw(){}},NOSF=new Proxy({},{get:()=>()=>{}});
 const Ants={
  say(m){if(!this.sim)toast(m)},
- bestLine(){const s=store.get('antsStars',{});let n=0;for(const k in s)n+=s[k];return n?'Stars '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?arc.level:store.get('antsLevel',1);
+ bestLine(){const s=store.get('antsStars'+(AP.big&&AP.big()?'Big':''),{});let n=0;for(const k in s)n+=s[k];return n?'Stars '+n:''},
+ begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lk=AP.lvKey?AP.lvKey('ants'):'antsLevel';this.level=arc?arc.level:store.get(this.lk,1);
   if(arc)this.pi=rnd(0,Math.min(PICS.length-1,1+Math.floor(arc.level/2)));this.setup()},
- setup(){
-  const L=this.level,D=this.arc?Math.min(Math.round(1+(L-1)*1.5),14):L,dl=this.dl=this.dials(D);
-  if(!this.arc)this.pi=(L-1)%PICS.length;
-  const p0=PICS[this.pi](),tg=clamp(16+2*(D-1),16,this.arc?24:32),sf=Math.max(1,Math.min(tg/Math.max(p0.w,p0.h),33/p0.w,29/p0.h)),P=PICS[this.pi](sf);if(!this.arc&&Math.floor((L-1)/PICS.length)%2)P.a.forEach(r=>r.reverse());
-  const W=this.W=P.w,H=this.H=P.h,cs=this.cs=Math.min(18,Math.floor(Math.min(304/W,268/H)));
-  this.gx=Math.round((LW-W*cs)/2);this.gy=FRB-8-H*cs;
-  this.pal=[];const ix={};this.t=new Int8Array(W*H);
+ /* the fixed part of a level: dials, picture, palette. Big boards draw the same picture about 1.6 times finer. */
+ base(L,arc,pi,big){
+  const D=arc?Math.min(Math.round(1+(L-1)*1.5),14):L,dl=this.dials(D);if(big){dl.div*=2;dl.parks=Math.max(0,dl.parks-1)}
+  const p0=PICS[pi](),tg0=clamp(16+2*(D-1),16,arc?24:32),tg=big?Math.round(tg0*1.6):tg0,sf=Math.max(1,Math.min(tg/Math.max(p0.w,p0.h),(big?50:33)/p0.w,(big?44:29)/p0.h)),P=PICS[pi](sf);if(!arc&&Math.floor((L-1)/PICS.length)%2)P.a.forEach(r=>r.reverse());
+  const W=P.w,H=P.h,cs=Math.min(18,Math.floor(Math.min(304/W,268/H))),pal=[],ix={},t=new Int8Array(W*H);
   /* any colour covering more than dl.share of the picture is split into shades, stacked bottom to top */
   const st={};P.a.forEach((row,y)=>row.forEach(ch=>{const q=st[ch]||(st[ch]={n:0,y0:y,y1:y});q.n++;q.y1=y}));
   for(const ch in st){const q=st[ch];q.nb=clamp(Math.ceil(q.n/(W*H)/dl.share-.001),1,4);if(q.y1-q.y0+1<q.nb*2)q.nb=1}
   P.a.forEach((row,y)=>row.forEach((ch,x)=>{const q=st[ch],bd=q.nb>1?Math.min(q.nb-1,Math.floor((y-q.y0)*q.nb/(q.y1-q.y0+1))):-1,k=bd<0?ch:ch+bd;
-   if(ix[k]==null){ix[k]=this.pal.length;this.pal.push(bd<0?PAL[ch]:hx(PAL[ch],lum(PAL[ch])>.8?-bd*.12:lerp(.36,-.3,bd/(q.nb-1))))}this.t[y*W+x]=ix[k]}));
+   if(ix[k]==null){ix[k]=pal.length;pal.push(bd<0?PAL[ch]:hx(PAL[ch],lum(PAL[ch])>.8?-bd*.12:lerp(.36,-.3,bd/(q.nb-1))))}t[y*W+x]=ix[k]}));
+  return Object.assign(Object.create(Ants),{level:L,arc,pi,big,dl,W,H,cs,gx:Math.round((LW-W*cs)/2),gy:FRB-8-H*cs,pal,t,maxN:big?96:58,bl:null,best:null,plan:null})},
+ /* levels are built by a job that can run a few milliseconds at a time, so the next one is ready before it is needed */
+ jkey(L,arc,pi,big){return(big?'B':'S')+(arc?'A'+pi+'.':'')+L},
+ job(L,arc,pi,big){const k=this.jkey(L,arc,pi,big),J=this.jobs||(this.jobs={});if(!J[k]){const C=this.base(L,arc,pi,big);J[k]={key:k,C,it:C.build(),done:false}}return J[k]},
+ drive(j,ms){const t0=performance.now();while(!j.done&&performance.now()-t0<ms)if(j.it.next().done)j.done=true},
+ finish(j){const C=j.C;while(!j.done&&!C.bl)if(j.it.next().done)j.done=true;
+  if(!j.done){C.plan=C.best?{cols:C.best.c,info:C.best.r}:{cols:C.deal(C.bl,0),info:{ok:true,parks:0,peak:1}};j.done=true}return C},
+ prep(L,big){const j=this.job(L,null,(L-1)%PICS.length,big);this.drive(j,1e9);return j},
+ copy(c0){const mp=new Map(),cols=c0.map(c=>c.map(b=>{const o=Object.assign({},b);mp.set(b,o);return o}));cols.flat().forEach(o=>{if(o.link)o.link=mp.get(o.link)});return cols},
+ setup(){
+  const L=this.level,big=this.big=!this.arc&&!!(AP.big&&AP.big());
+  if(!this.arc)this.pi=(L-1)%PICS.length;
+  const j=this.job(L,this.arc,this.pi,big);this.drive(j,60);const C=this.finish(j),dl=this.dl=C.dl;
+  const W=this.W=C.W,H=this.H=C.H,cs=this.cs=C.cs;this.gx=C.gx;this.gy=C.gy;this.pal=C.pal;this.t=Int8Array.from(C.t);this.cols=this.copy(C.plan.cols);this.info=C.plan.info;
+  this.next=this.arc?null:this.job(L+1,null,L%PICS.length,big);for(const k in this.jobs)if(k!==j.key&&(!this.next||k!==this.next.key))delete this.jobs[k];
   this.cl=new Uint8Array(W*H);this.left=this.total=W*H;this.dist=new Int16Array(W*H);this.par=new Int16Array(W*H);this.cand=[];this.dirty=true;
   this.ants=[];this.slots=[null,null,null,null,null,null];this.slotsN=dl.slots;
   Object.assign(this,{over:false,winT:0,tm:0,idle:0,hint:null,intro:1.5,shake:0,combo:0,comboT:0,sndT:0,waits:0,used:0,stuckT:0,told:false});
   this.uses={wing:1,slot:1};this.fx=new FX();this.fxS=new FX();this.sf=sfx;this.sim=false;
+  /* the mosaic is kept on its own canvas and tiles are erased from it as they are carried off */
+  const q=3,mc=this.mos=document.createElement('canvas');mc.width=W*cs*q;mc.height=H*cs*q;const mg=this.mg=mc.getContext('2d');
+  for(let i=0;i<this.t.length;i++)mg.drawImage(tileSpr(this.pal[this.t[i]],cs).c,(i%W)*cs*q,Math.floor(i/W)*cs*q,cs*q,cs*q);
   const th=this.theme=THEMES[(this.arc?this.pi:L-1)%THEMES.length];
   this.bgS=sprite(LW,LH,0,0,g=>{g.fillStyle=th.bg;g.fillRect(0,0,LW,LH);
    g.fillStyle='rgba(255,255,255,.3)';for(let y=0,j=0;y<LH+20;y+=22,j++)for(let x=(j%2)*13;x<LW+10;x+=26)dot(g,x,y,2.2);
    const v=g.createLinearGradient(0,0,0,LH);v.addColorStop(0,'rgba(255,255,255,.28)');v.addColorStop(.5,'rgba(255,255,255,0)');v.addColorStop(1,shade(th.pn,-.1));g.globalAlpha=.5;g.fillStyle=v;g.fillRect(0,0,LW,LH);g.globalAlpha=1},2);
-  this.gen();
   hud('Crumb Crew','','0%');
   dock([{id:'wing',label:'Wings',icon:ICON.wing,n:1,fn:()=>this.wings(),aria:'Give a stuck squad wings so it can reach buried tiles'},{id:'slot',label:'Slot',icon:ICON.slot,n:1,fn:()=>this.slot6(),aria:'Open one extra squad slot'}]);
   if(L===1&&!this.arc)this.say('Tap a block to send that many ants');
@@ -131,22 +146,22 @@ const Ants={
  /* build a block order that is known to clear the picture, then deal it into five stacks.
     Dealt strictly in order the level is solvable one block at a time; shuffled deals are only kept
     if a scripted solver beats them on the real rules. */
- gen(){
+ *build(){
   const g=Int8Array.from(this.t),nc=this.pal.length,order=[];let left=g.length;
   while(left>0){const opts=[];for(let c=0;c<nc;c++){const f=this.bfs(i=>g[i]<0||g[i]===c).filter(i=>g[i]===c);if(f.length)opts.push([c,f])}
    const[c,f]=opts[rnd(0,opts.length-1)];f.forEach(i=>g[i]=-1);left-=f.length;order.push([c,f.length])}
-  const dl=this.dl,maxB=clamp(Math.round(g.length/dl.div),20,58),bl=[];let gid=0;
+  const dl=this.dl,maxB=clamp(Math.round(g.length/dl.div),20,this.maxN),bl=[];let gid=0;
   for(const[c,n0]of order){let n=n0;gid++;
    while(n>maxB){let k=rnd(Math.ceil(maxB*.5),maxB);if(n-k<5)k=n-5;bl.push({c,n:k,grp:gid,lk:-1});n-=k}
    bl.push({c,n,grp:gid,lk:-1})}
   let nch=dl.chains;
   for(const i of shuffle(bl.map((_,i)=>i))){if(!nch)break;const a=bl[i],b=bl[i+1];if(b&&a.grp===b.grp&&a.lk<0&&b.lk<0){a.lk=i+1;b.lk=i;nch--}}
+  this.bl=bl;yield;
   /* deal with more and more shuffling, keep the deal the solver beats with the park count nearest the target */
   let best=null;
-  if(dl.parks)for(const jf of[.1,.2,.32,.46,.64,.85,1.1]){const c=this.deal(bl,jf*bl.length),r=this.trial(c);if(!r.ok)continue;const sc=Math.abs(r.parks-dl.parks);if(!best||sc<best.sc)best={c,sc,r};if(!sc)break}
-  if(best&&!this.trial(best.c).ok)best=null;
-  this.cols=best?best.c:null;this.info=best?best.r:{ok:true,parks:0,peak:1};
-  if(!this.cols)this.cols=this.deal(bl,0);
+  if(dl.parks)for(const jf of[.1,.2,.32,.46,.64,.85,1.1]){const c=this.deal(bl,jf*bl.length),r=yield*this.trial(c);if(!r.ok)continue;const sc=Math.abs(r.parks-dl.parks);if(!best||sc<best.sc)this.best=best={c,sc,r};if(!sc)break}
+  if(best&&!(yield*this.trial(best.c)).ok)best=null;
+  this.plan=best?{cols:best.c,info:best.r}:{cols:this.deal(bl,0),info:{ok:true,parks:0,peak:1}};
  },
  deal(bl,jit){const dl=this.dl,cols=[[],[],[],[],[]],cap=Math.ceil(bl.length/5)+2,out=[];let pj=-1;
   const key=bl.map((b,i)=>i+Math.random()*jit);bl.forEach((b,i)=>{if(b.lk>=0&&b.lk<i)key[i]=key[b.lk]+.001});
@@ -158,8 +173,7 @@ const Ants={
    if(q)q.link=b;cols[j].push(b)}
   return cols},
  /* play a dealt level on a silent copy of the game: always dig for the earliest block of the solving order */
- trial(c0){const N=this.t.length,S=Object.create(Ants),mp=new Map(),cols=c0.map(c=>c.map(b=>{const o=Object.assign({},b);mp.set(b,o);return o}));
-  cols.flat().forEach(o=>{if(o.link)o.link=mp.get(o.link)});
+ *trial(c0){const N=this.t.length,S=Object.create(this),cols=this.copy(c0);
   Object.assign(S,{sim:true,sf:NOSF,fx:NOFX,fxS:NOFX,t:Int8Array.from(this.t),cl:new Uint8Array(N),left:N,total:N,dist:new Int16Array(N),par:new Int16Array(N),cand:[],dirty:true,ants:[],slots:[null,null,null,null,null,null],slotsN:this.dl.slots,cols,
    over:false,winT:0,tm:9,idle:0,hint:null,intro:0,shake:0,combo:0,comboT:0,sndT:0,waits:0,used:0,stuckT:0,told:true,uses:{wing:0,slot:0}});
   let q=[],tgt=null,parks=0,peak=0;const qd=new Set(),R=ok=>({ok,parks,peak});
@@ -169,7 +183,7 @@ const Ants={
    if(!q.length&&(!tgt||(tgt.n===0&&tgt.state!=='pile'))){tgt=null;for(const b of cols.flat())if(!tgt||b.ord<tgt.ord)tgt=b;if(tgt&&!need(tgt,0))return R(false)}
    if(q.length){const b=q[0];if(b.state!=='pile')q.shift();else if(S.free().length>=(b.link?2:1)){if(!S.isTop(b)||(b.link&&!S.isTop(b.link)))return R(false);if(S.avail(b.c,true)<b.n+(b.link?b.link.n:0))parks++;S.tapTop(b);q.shift()}}
    peak=Math.max(peak,S.slots.filter(Boolean).length);
-   S.update(.07)}
+   S.update(.07);if(st%10===9)yield}
   return R(S.left===0)},
  /* which tiles can be reached right now, nearest first, per colour */
  reach(){const{W,H,t,cl,dist,par}=this,N=W*H;dist.fill(0);const q=[];
@@ -229,6 +243,7 @@ const Ants={
  slot6(){if(this.uses.slot<=0)return;this.uses.slot=0;this.used++;this.slotsN++;this.over=false;this.stuckT=0;dockSet('slot',0);closeModal();this.sf.go();
   this.fx.puff(this.sx(this.slotsN-1),SLY,'rgba(255,255,255,.9)',12,50,7)},
  update(dt){
+  if(!this.sim&&this.next&&!this.next.done)this.drive(this.next,2.5);
   this.tm+=dt;this.idle+=dt;if(this.intro>0)this.intro-=dt;if(this.shake>0)this.shake-=dt;this.sndT-=dt;this.comboT-=dt;if(this.comboT<0)this.combo=0;
   const k=1-Math.exp(-dt*15);
   /* stacks ease into place */
@@ -245,7 +260,7 @@ const Ants={
   for(const a of this.ants){const sp=(a.fly?310:a.back?215:245)*a.v*dt;
    if(!a.back){a.s+=sp;if(a.s>=a.len){a.s=a.len;a.back=true;
      const i=a.i,x=this.gx+(i%this.W+.5)*this.cs,y=this.gy+(Math.floor(i/this.W)+.5)*this.cs;
-     this.t[i]=-1;this.cl[i]=0;this.dirty=true;this.left--;this.fx.puff(x,y,shade(a.c,.35),2,26,this.cs*.3)}}
+     this.t[i]=-1;this.cl[i]=0;this.dirty=true;this.left--;if(!this.sim)this.mg.clearRect((i%this.W)*this.cs*3,Math.floor(i/this.W)*this.cs*3,this.cs*3,this.cs*3);this.fx.puff(x,y,shade(a.c,.35),2,26,this.cs*.3)}}
    else{a.s-=sp;if(a.s<=0){a.dead=true;this.combo=Math.min(16,this.combo+1);this.comboT=.5;
      if(this.sndT<=0){this.sf.pop(this.combo);this.sndT=.045}this.fx.puff(HX+rand(-6,6),HY,shade(a.c,.3),1,14,3)}}
    if(!a.dead)this.place(a)}
@@ -274,8 +289,8 @@ const Ants={
  win(){this.over=true;if(this.sim)return;let stars=this.waits===0?3:this.waits<=2?2:1;if(this.used)stars=Math.min(stars,2);
   this.sf.win();this.fxS.confetti();
   if(this.arc){AP.arcade.end(true,80+stars*40);return}
-  const st=store.get('antsStars',{});st[this.level]=Math.max(st[this.level]||0,stars);store.set('antsStars',st);
-  const w=this.waits;this.level++;store.set('antsLevel',this.level);
+  const sk='antsStars'+(this.big?'Big':''),st=store.get(sk,{});st[this.level]=Math.max(st[this.level]||0,stars);store.set(sk,st);
+  const w=this.waits;this.level++;store.set(this.lk,this.level);
   modal({title:'Picked clean!',stars,text:(w?`${w} squad${w>1?'s':''} had to wait for buried tiles.`:'Every squad had tiles ready the moment it landed.')+(this.used?' Boosters cap the score at two stars.':''),btns:[{t:'Next picture',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  draw(g){
   const{W,H,cs,gx,gy,t,cl,pal,tm}=this,th=this.theme;
@@ -287,10 +302,10 @@ const Ants={
   g.fillStyle='#fffdf8';rr(g,gx-10,gy-10,cw+20,chh+18,11);g.fill();
   g.fillStyle='#e7e0d0';g.fillRect(gx-1.5,gy-1.5,cw+3,chh+3);g.fillStyle='#f1ece0';g.fillRect(gx,gy,cw,chh);
   g.strokeStyle='rgba(120,100,70,.1)';g.lineWidth=1;g.beginPath();for(let x=1;x<W;x++){g.moveTo(gx+x*cs,gy);g.lineTo(gx+x*cs,gy+chh)}for(let y=1;y<H;y++){g.moveTo(gx,gy+y*cs);g.lineTo(gx+cw,gy+y*cs)}g.stroke();
-  const spr=pal.map(c=>tileSpr(c,cs)),wave=tm<1.3,pulse=.16+.1*Math.sin(tm*14);
-  for(let i=0;i<t.length;i++){const c=t[i];if(c<0)continue;const x=i%W,y=(i-x)/W,px=gx+x*cs,py=gy+y*cs;
-   if(wave){const u=clamp((tm-(x+y)*.016)/.22,0,1);if(u<1){if(u>0){const q=cs*smooth(u);g.drawImage(spr[c].c,px+(cs-q)/2,py+(cs-q)/2,q,q)}continue}}
-   g.drawImage(spr[c].c,px,py,cs,cs);if(cl[i]){g.fillStyle=`rgba(255,255,255,${pulse})`;g.fillRect(px,py,cs,cs)}}
+  if(tm<1.3){const spr=pal.map(c=>tileSpr(c,cs));
+   for(let i=0;i<t.length;i++){const c=t[i];if(c<0)continue;const x=i%W,y=(i-x)/W,px=gx+x*cs,py=gy+y*cs,u=clamp((tm-(x+y)*.8/(W+H)*1.1)/.22,0,1);
+    if(u>=1)g.drawImage(spr[c].c,px,py,cs,cs);else if(u>0){const q=cs*smooth(u);g.drawImage(spr[c].c,px+(cs-q)/2,py+(cs-q)/2,q,q)}}}
+  else{g.drawImage(this.mos,gx,gy,cw,chh);g.fillStyle=`rgba(255,255,255,${.16+.1*Math.sin(tm*14)})`;for(const a of this.ants)if(!a.back)g.fillRect(gx+(a.i%W)*cs,gy+Math.floor(a.i/W)*cs,cs,cs)}
   nest(g,HX,HY);
   /* squad slots */
   const fr=this.free().length;
@@ -318,7 +333,7 @@ const Ants={
    if(b.wing){g.fillStyle='rgba(255,255,255,.85)';const fl=Math.sin(tm*12)*.2;for(const sd of[-1,1]){g.save();g.translate(b.x+sd*20,b.y-8);g.rotate(sd*(.5+fl));ell(g,sd*8,0,12,6);g.restore()}}
    block(g,b.x,b.y,b.s,pal[b.c],b.n,{sx:(1+q*.1)*o,sy:(1-q*.08)*o})}
   /* ants: walkers, then flyers on top */
-  for(const a of this.ants){if(a.fly)continue;const sc=clamp(a.s/16,.35,1);drawAnt(g,a.x,a.y,a.ang,a.c,Math.floor(a.s/5+a.ph)%2,sc,a.back,false,tm)}
+  for(const a of this.ants){if(a.fly)continue;const sc=clamp(a.s/16,.35,1)*(cs<9?.85:1);drawAnt(g,a.x,a.y,a.ang,a.c,Math.floor(a.s/5+a.ph)%2,sc,a.back,false,tm)}
   for(const a of this.ants){if(!a.fly)continue;g.fillStyle='rgba(30,25,45,.16)';ell(g,a.x+3,a.y+9,6,2.6);drawAnt(g,a.x,a.y-4,a.ang,a.c,0,1.1,a.back,true,tm+a.ph)}
   this.fx.draw(g);
   const hv=this.hint;if(hv){const pr=Math.max(0,Math.sin(tm*5));g.strokeStyle=`rgba(255,255,255,${.6+.4*Math.sin(tm*7)})`;g.lineWidth=3;rr(g,hv.x-hv.s/2-3,hv.y-hv.s/2-3,hv.s+6,hv.s+11,16);g.stroke();hand(g,hv.x+6,hv.y+8,pr)}
@@ -345,5 +360,7 @@ const Ants={
    drawAnt(g,x,y,ang,cols[k%5],Math.floor(t*9+k)%2,clamp(v*8,.4,1),back,false,t)}
  }
 };
-AP.register('ants',Ants,{title:'Crumb Crew',blurb:"Tap a numbered block to send that many ants of its colour. Each ant carries off one matching tile, but only tiles it can reach from below. Fill every slot with squads that have nothing to grab and the colony is stuck."});
+/* while the menu is showing, get the saved level of the chosen size ready */
+setTimeout(function idle(){let w=500;if(!(AP.getScene&&AP.getScene())){const big=!!(AP.big&&AP.big()),L=store.get('antsLevel'+(big?'Big':''),1),j=Ants.job(L,null,(L-1)%PICS.length,big);if(!j.done){Ants.drive(j,12);w=20}}setTimeout(idle,w)},400);
+AP.register('ants',Ants,{big:true,title:'Crumb Crew',blurb:"Tap a numbered block to send that many ants of its colour. Each ant carries off one matching tile, but only tiles it can reach from below. Fill every slot with squads that have nothing to grab and the colony is stuck."});
 })();

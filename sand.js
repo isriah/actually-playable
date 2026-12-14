@@ -6,7 +6,11 @@
 (()=>{
 const AP=window.AP;
 const{LW,LH,TAU,clamp,lerp,store,rr,dot,ell,label,sprite,blit,sfx,FX,modal,hud,setPill,dock}=AP;
-const W=80,H=144,LINE=24,CS=4.25,WX=30,WY=64,WB=WY+H*CS,TICK=1/120,INK='#2b1d3a';
+const WX=30,WY=64,TICK=1/120,INK='#2b1d3a';
+/* board size. Small is the original 80x144 well; Big is 120x216 grains drawn in the same 340x612 box
+   (finer grains, same piece sizes in grains), so a level needs about 2-3 times the blocks. SX/SY scale layout numbers. */
+let W=80,H=144,LINE=24,CS=4.25,WB=WY+H*CS,BIG=false,SX=1,SY=1;
+function setSize(big){BIG=!!big;W=BIG?120:80;H=BIG?216:144;LINE=BIG?36:24;CS=340/W;WB=WY+H*CS;SX=W/80;SY=H/144}
 const FL=26,SW=40,AFTER=96,CHK=6;
 /* sand colours (grid colour index 1..6) and rock (15) */
 const SAND=['#f0414f','#3a86ff','#ffcb2b','#2ec46b','#9d5cf6','#1fc8d8'];
@@ -116,23 +120,30 @@ const MINK=2.2;
 const TUNE=[null,[5,3,0,0],[5,2,3,0],[4,1400,5,0],[4,2,4,8],[14,5,1,0],[12,4800,5,16],[14,2,1,8],[23,8,5,24],[12,1900,1,8],[31,3,2,8],[23,4,4,8],[23,3200,3,16],[10,4,3,0],[21,5,0,0],[23,3000,0,4],[14,3,4,8],[29,5,2,0],[29,3300,3,8],[7,3,0,0],[30,5,1,16],[37,3600,1,8],[22,3,3,0],[29,5,1,8],[25,3600,1,8],[10,3,1,16],[30,6,1,0],[33,3600,4,8],[8,2,4,0],[22,5,1,16],[37,6000,2,8]];
 /* prefill: base rows, seam count, seam height, gaps per seam [min,max,chance of one more], gap width, debris rows on top */
 const PRE=L=>({base:6,nb:L<3?2:L<8?3:L<14?4:5,bh:[7,8],gaps:L<9?[1,1,0]:L<15?[1,2,.35]:[1,2,.6],gw:L<6?[14,20]:L<12?[12,18]:[10,16],debris:L<6?0:Math.min(10,(L-5)*1.5|0)});
+/* Big wells: the same recipe stretched to the taller, wider well. More seams and one more gap per seam; gap widths stay in grains. */
+const PREB=L=>{const p=PRE(L);p.base=9;p.nb=Math.round(p.nb*1.5);p.debris=Math.round(p.debris*1.5);p.gw=p.gw.map(v=>Math.round(v*1.25));return p};
+/* Big levels, settled from bot progress traces: [par, goal amount, lift, layout salt (null: as Small), spare gems buried beyond the goal] */
+const BIGT=[null,[8,4,0],[8,4,0],[8,6000,0],[4,3,0],[29,8,0],[14,6000,8],[5,3,4],[43,14,12],[32,13000,4],[24,5,4],
+ [43,12,4],[45,20000,8],[18,5,0],[47,7,0],[45,10000,2],[45,4,0,null,1],[46,5,0],[36,5000,4],[48,3,0,6,1],[60,12,8],
+ [67,23000,4],[48,4,0],[52,6,4],[26,4000,4],[21,2,0,7,2],[31,6,0,3],[47,7500,4],[75,3,0],[33,6,8,3],[41,7000,4]];
 const GOALK=L=>L<=2?'drain':L===3?'sand':L===4?'gem':['drain','sand','gem'][(L-5)%3];
 function levelDef(L,arc,ov){
  const base=L>30?21+((L-21)%10):L,T=TUNE[base];
  const D={L,base,arc:!!arc,
   nc:base<9?3:base<13?4:5,
-  U:base<3?10:base<10?9:8,
+  U:(BIG&&!arc?[12,11,10]:[10,9,8])[base<3?0:base<10?1:2],
   shapes:base===1?'OI':base===2?'OILJ':base<5?'OILJT':'OILJTSZ',
   goal:GOALK(base),need:T[1],par:T[0],salt:T[2],lift:T[3]||0,
-  pre:base===1?'tut':PRE(base),
+  pre:base===1?'tut':(BIG&&!arc?PREB:PRE)(base),
   rocks:base<5?0:base<10?1:base<15?2:3,
   two:base<11?0:Math.min(.45,.22+(base-11)*.025),
   specials:(base>=8?['sieve']:[]).concat(base>=12?['bomb']:[]).concat(base>=14?['dye']:[]),
   speed:9+Math.min(base,24)*.85};
  if(arc){/* arcade rounds: shorter goals, no saved progress */
   const A=ARC[Math.min(arc.round,ARC.length-1)]||ARC[ARC.length-1];D.par=A[1];D.need=A[2];D.salt=A[3];D.lift=A[4]||0;if(A[5])D.goal=A[5]}
- if(ov){if(ov.salt!=null)D.salt=ov.salt;if(ov.need!=null)D.need=ov.need;if(ov.lift!=null)D.lift=ov.lift}
- D.seed=hx(L*7919+13+D.salt*104729+(arc?555:0));
+ if(BIG&&!arc){D.big=true;const b=BIGT[base];D.par=b[0];D.need=b[1];D.lift=b[2];if(b[3]!=null)D.salt=b[3];D.spare=b[4]||0;D.speed*=SY}
+ if(ov){if(ov.spare!=null)D.spare=ov.spare;if(ov.salt!=null)D.salt=ov.salt;if(ov.need!=null)D.need=ov.need;if(ov.lift!=null)D.lift=ov.lift}
+ D.seed=hx(L*7919+13+D.salt*104729+(arc?555:0)+(D.big?271:0));
  return D}
 /* arcade round -> [level look, par, goal amount, salt, lift, goal kind override]; lift keeps rounds short; round 1 is short and can be lost */
 const ARC=[null,[3,3,1400,1,24],[4,5,1800,0,16,'sand'],[5,4,1,2,24],[6,4,2400,3,40],[7,5,1,4,24,'drain'],[8,10,2,5,32],[9,11,2000,2,32],[10,8,1,5,32,'drain'],[11,15,2,5,32],[12,5,3200,2,40],[13,9,1,3,16,'drain'],[14,12,1,0,24]];
@@ -145,8 +156,8 @@ function buildLevel(D,extra){const R=mulb(D.seed),ri=(a,b)=>a+Math.floor(R()*(b-
  /* build, let the old sand settle without draining, and rebuild until no colour already spans the well */
  for(let tries=0;tries<80;tries++){g.fill(0);S.dr.fill(0);S.drains.length=0;gemsTotal=0;rocks=[];
  if(D.pre==='tut'){/* teaching well: an open blue seam; under it a red seam plugged with blue; under that a yellow seam plugged with red */
-  for(let y=H-8;y<H;y++)for(let x=0;x<W;x++){const c=x<22?3:x<44?1:x<60?3:1;put(x,y,c)}
-  const band=(y0,c,a,b,plug)=>{for(let y=y0;y<y0+8;y++)for(let x=0;x<W;x++){if(x<a||x>b)put(x,y,c);else if(plug)put(x,y,plug)}};
+  for(let y=H-8;y<H;y++)for(let x=0;x<W;x++){const c=x<22*SX?3:x<44*SX?1:x<60*SX?3:1;put(x,y,c)}
+  const band=(y0,c,a,b,plug)=>{a=Math.round(a*SX);b=Math.round(b*SX);for(let y=y0;y<y0+8;y++)for(let x=0;x<W;x++){if(x<a||x>b)put(x,y,c);else if(plug)put(x,y,plug)}};
   band(H-16,3,52,61,1);band(H-24,1,10,31,2);band(H-32,2,47,66,0)}
  else{
   /* old sand: a mixed base, then seams (one colour wall to wall except for gaps; buried gaps are plugged
@@ -167,17 +178,17 @@ function buildLevel(D,extra){const R=mulb(D.seed),ri=(a,b)=>a+Math.floor(R()*(b-
    /* lift: extra layers of mixed old sand, 6-9 rows each, so the well starts closer to the line */
    let lf=D.lift||0;while(lf>0){const h=Math.min(lf,ri(6,9));mix(y-h,y,lf-h<=0&&!pr.debris);y-=h;lf-=h}
    if(pr.debris)mix(y-pr.debris,y,true);
-   if(D.goal==='gem'){const n=D.need,spots=[];for(const s of seams.slice(Math.max(0,seams.length-Math.max(2,n-1)))){let k=0;for(let t=0;t<20&&k<2;t++){const gx=ri(3,W-7);if(s.gaps.every(a=>gx+5<a[0]||gx>a[1]+1)){spots.push({x:gx,y:ri(s.y0,Math.max(s.y0,s.y1-3)),c:s.c,tier:0});k++}}}
+   if(D.goal==='gem'){const n=D.need+(D.spare||0),spots=[];for(const s of seams.slice(Math.max(0,seams.length-Math.max(2,n-1)))){let k=0;for(let t=0;t<20&&k<2;t++){const gx=ri(3,W-7);if(s.gaps.every(a=>gx+5<a[0]||gx>a[1]+1)){spots.push({x:gx,y:ri(s.y0,Math.max(s.y0,s.y1-3)),c:s.c,tier:0});k++}}}
     for(const m of mixed)if(m.x1-m.x0>=8)spots.push({x:ri(m.x0+1,m.x1-5),y:ri(m.y0+1,Math.max(m.y0+1,m.y1-4)),c:m.c,tier:1});
     const pick=[];const bySeam=spots.filter(s=>!s.tier);while(pick.length<n&&bySeam.length)pick.push(bySeam.splice(ri(0,bySeam.length-1),1)[0]);const rest=spots.filter(s=>s.tier);while(pick.length<n&&rest.length)pick.push(rest.splice(ri(0,rest.length-1),1)[0]);
     for(const p of pick){for(let yy=p.y;yy<p.y+3;yy++)for(let xx=p.x;xx<p.x+4;xx++){const i=yy*W+xx;if(g[i]&&g[i]<0xF0)g[i]=(g[i]&0xF0)|15}gemsTotal++}}
    }}
  /* rock outcrops: wall ledges and a floating rock; sand piles on them and seams must pass them */
  for(let k=0;k<D.rocks;k++){const kind=k%3;let x0,w,h=ri(5,7),y0;
-  if(kind<2){w=ri(10,17);x0=(k+(D.seed&1))%2?0:W-w;y0=ri(LINE+44,H-24)}else{w=ri(9,14);x0=ri(22,W-22-w);y0=ri(LINE+36,H-40)}
+  if(kind<2){w=ri(10,17);x0=(k+(D.seed&1))%2?0:W-w;y0=ri(LINE+Math.round(44*SY),H-Math.round(24*SY))}else{w=ri(9,14);x0=ri(22,W-22-w);y0=ri(LINE+Math.round(36*SY),H-Math.round(40*SY))}
   rocks.push({x0,y0,w,h});
   for(let y=y0;y<y0+h;y++)for(let x=x0;x<x0+w;x++){const cx=(x-x0+.5)/w-.5,cy=(y-y0+.5)/h-.5;if(Math.abs(cx)>.42&&Math.abs(cy)>.3&&!(kind<2&&(x===0||x===W-1)))continue;put(x,y,ROCK,ri(0,14))}}
- S.gems=gemsTotal*GEMN;S.minMass=Math.round(Math.min(D.U,9)**2*4*MINK);
+ S.gems=gemsTotal*GEMN;S.minMass=Math.round(Math.min(D.U,BIG?11:9)**2*4*MINK);
  for(let y=0;y<H;y++){let n=0;for(let x=0;x<W;x++){const v=g[y*W+x];if(v&&v<0xF0)n++}S.cnt[y]=n}
  S.quiet=true;S.wake();for(let i=0;i<600&&S.busy();i++)S.step();S.quiet=false;
  if(!spans(S))break}
@@ -205,8 +216,8 @@ function noise(dur,f0,f1,vol,q=1.2,delay=0){if(!AX||muted())return;try{if(AX.sta
 
 /* ---- art ---- */
 let OFF=null,OCT=null,IMG=null,PX=null,BG=null,TEX=null,AOFF=null,AIMG=null,APX=null;
-function ensureArt(){if(BG)return;
- OFF=document.createElement('canvas');OFF.width=W;OFF.height=H;OCT=OFF.getContext('2d');IMG=OCT.createImageData(W,H);PX=new Uint32Array(IMG.data.buffer);
+function ensureArt(){if(OFF&&OFF.width!==W)OFF=null;if(!OFF){OFF=document.createElement('canvas');OFF.width=W;OFF.height=H;OCT=OFF.getContext('2d');IMG=OCT.createImageData(W,H);PX=new Uint32Array(IMG.data.buffer)}
+ if(BG)return;
  const tc=document.createElement('canvas');tc.width=tc.height=24;const tg=tc.getContext('2d'),R=mulb(9);for(let i=0;i<150;i++){tg.fillStyle=R()<.5?'rgba(255,255,255,.22)':'rgba(40,20,50,.2)';tg.fillRect(Math.floor(R()*24),Math.floor(R()*24),1+(R()<.3?1:0),1)}TEX=tc;
  BG=sprite(LW,LH,0,0,g=>{
   const sk=g.createLinearGradient(0,0,0,LH);sk.addColorStop(0,'#ffd39a');sk.addColorStop(.3,'#ffa07e');sk.addColorStop(.75,'#d86f8f');sk.addColorStop(1,'#7a4a86');g.fillStyle=sk;g.fillRect(0,0,LW,LH);
@@ -319,13 +330,15 @@ const GOALTXT=(D)=>D.goal==='drain'?`Drain ${D.need} time${D.need>1?'s':''}`:D.g
 const Game={
  fx:new FX(),T:0,phase:'play',sim:null,pieces:[],cur:null,
  bestLine(){const b=store.get('sandChain',0);return b>1?'Best chain x'+b:''},
- begin(arc){this.arc=arc||null;this.level=arc?arcLevel(arc.round):Math.max(1,store.get('sandLevel',1));this.setup()},
+ /* Big boards keep their own progress under AP.lvKey; arcade is always Small */
+ lvKey(){return AP.lvKey?AP.lvKey('sand'):'sandLevel'},
+ begin(arc){this.arc=arc||null;setSize(!arc&&!!(AP.big&&AP.big()));this.level=arc?arcLevel(arc.round):Math.max(1,store.get(this.lvKey(),1));this.setup()},
  setup(){const t0=(typeof performance!=='undefined'?performance:Date).now();
-  const D=this.def=levelDef(this.level,this.arc);const B=buildLevel(D);
+  if(this.arc)setSize(false);const D=this.def=levelDef(this.level,this.arc);const B=buildLevel(D);
   Object.assign(this,{sim:B.sim,pieces:B.pieces,more:B.more,gemsTotal:B.gemsTotal,rocks:B.rocks,idx:0,cur:null,acc:0,T:0,phase:'play',endT:0,fx:new FX(),drag:null,spawnT:.45,lock:0,hard:false,kl:0,kr:0,kt:0,soft:false,shake:0,
    landed:0,undo:this.arc?0:1,snap:null,why:'',lostAt:null,danger:0,hissT:0,goalBump:0,calls:[],lightT:0,px:0,py:0,pyF:0,tx:0,trail:0,lastMv:0,flowT:0});
   this.tip=this.arc?(this.arc.round===1?['Drag to steer · tap to turn','Join a colour wall to wall to drain it']:null):TIPS[D.base]||null;
-  hud('Grain Drain',this.arc?GOALTXT(D):'Level '+this.level,this.pillTxt());this.pillK='';
+  hud('Grain Drain',this.arc?GOALTXT(D):(BIG?'Big · ':'')+'Level '+this.level,this.pillTxt());this.pillK='';
   dock([{id:'drop',icon:'<path d="M12 3v13M6 11l6 7 6-7" fill="none" stroke="#2b1d3a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 21h14" stroke="#2b1d3a" stroke-width="3" stroke-linecap="round"/>',label:'Drop',n:'',aria:'Drop the block',fn:()=>this.hardDrop()}]);
   try{const b=document.querySelector('#dk_drop b');if(b)b.style.display='none'}catch(e){}
   this.beginMs=(typeof performance!=='undefined'?performance:Date).now()-t0},
@@ -353,9 +366,9 @@ const Game={
    if(!this.cur){this.spawnT-=TICK;if(this.spawnT<=0)this.spawn()}
    if(this.cur){const P=this.cur;
     /* steer toward the drag target, a few cells a tick, stopping at sand */
-    if(this.kl||this.kr){this.kt++;if(this.kt%3===1)this.tx=clamp(this.px+(this.kr?1:-1),0,W-P.pw)}
-    for(let k=0;k<4&&this.tx!==this.px;k++){const d=this.tx>this.px?1:-1;if(S.fits(P,this.px+d,this.py))this.px+=d;else{this.tx=this.px;break}}
-    const v=this.hard?6:this.soft?Math.max(1.4,D.speed/120*5):D.speed/120;this.pyF+=v;let blocked=false;
+    if(this.kl||this.kr){this.kt++;if(this.kt%(BIG?2:3)===1)this.tx=clamp(this.px+(this.kr?1:-1),0,W-P.pw)}
+    for(let k=0;k<(BIG?6:4)&&this.tx!==this.px;k++){const d=this.tx>this.px?1:-1;if(S.fits(P,this.px+d,this.py))this.px+=d;else{this.tx=this.px;break}}
+    const v=this.hard?6*SY:this.soft?Math.max(1.4,D.speed/120*5):D.speed/120;this.pyF+=v;let blocked=false;
     while(this.py<Math.floor(this.pyF)){if(S.fits(P,this.px,this.py+1))this.py++;else{blocked=true;break}}
     if(!blocked&&!S.fits(P,this.px,this.py+1))blocked=true;
     if(blocked){this.pyF=this.py;this.lock+=TICK;if(this.hard||this.lock>.2)this.landNow()}else this.lock=0}}
@@ -372,7 +385,7 @@ const Game={
  finish(){const D=this.def,win=this.phase==='won',used=this.landed,stars=used<=Math.round(D.par*.65)?3:used<=D.par?2:1,S=this.sim;
   if(S.maxChain>store.get('sandChain',0)&&!this.arc)store.set('sandChain',S.maxChain);
   if(this.arc){AP.arcade.end(win,win?clamp(80+(D.par-used)*12+Math.max(0,S.maxChain-1)*25,50,200):0);return}
-  if(win){store.set('sandLevel',this.level+1);const L=this.level;this.level++;
+  if(win){store.set(this.lvKey(),this.level+1);const L=this.level;this.level++;
    modal({title:'Drained!',stars,text:`Level ${L} cleared in ${used} block${used===1?'':'s'} (par ${D.par})${S.maxChain>1?`, and a chain of ${S.maxChain}`:''}.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]});return}
   const need=D.need-this.progress(),unit=D.goal==='drain'?(need===1?'drain':'drains'):D.goal==='sand'?'grains':(need===1?'gem':'gems');
   const text=`The sand settled above the red line, ${need} ${unit} short. Drain low seams early: each drain drops everything above it and buys room. Piling one colour on another buries the seam you need.`;
@@ -403,7 +416,7 @@ const Game={
   this.events();
   /* soft hiss while grains flow, louder with more of them */
   this.hissT-=dt;if(this.hissT<=0&&this.lastMv>30){this.hissT=.11;noise(.2,2600+Math.random()*900,3200,Math.min(.045,.008+this.lastMv/9000),.8)}this.lastMv=0;
-  const S=this.sim,top=S.top(),d=clamp((LINE+34-top)/34,0,1);this.danger=lerp(this.danger,d,Math.min(1,dt*5));
+  const S=this.sim,top=S.top(),d=clamp((LINE+34*SY-top)/(34*SY),0,1);this.danger=lerp(this.danger,d,Math.min(1,dt*5));
   const pt=this.pillTxt(),warn=this.danger>.45;if(pt+warn!==this.pillK){this.pillK=pt+warn;setPill(pt,warn)}
   if(this.phase!=='play'&&this.endT>0){this.endT-=dt;if(this.endT<=0)this.finish()}},
  down(p){audioOn();this.ptr=p;if(this.phase!=='play')return;if(p.y>WB+6)return;this.drag={x0:p.x,y0:p.y,px0:this.cur?this.px:0,t:this.T,moved:false,dropped:false}},
@@ -452,7 +465,7 @@ const Game={
    if(vy){g.fillStyle='rgba(255,255,255,.12)';g.fillRect(WX+this.px*CS+4,yy-40,P.pw*CS-8,40)}
    drawPiece(g,P,WX+this.px*CS,Math.max(WY-P.ph*CS,yy),CS,T)}
   /* L1: point at the gap */
-  if(D.pre==='tut'&&!this.arc&&this.phase==='play'&&this.landed<2&&this.cur){const gx=this.landed?20.5:56.5;let gyy=LINE;while(gyy<H&&!S.g[gyy*W+Math.floor(gx)])gyy++;const X=WX+gx*CS,Y=WY+gyy*CS-40+Math.sin(T*6)*5;
+  if(D.pre==='tut'&&!this.arc&&this.phase==='play'&&this.landed<2&&this.cur){const gx=(this.landed?20.5:56.5)*SX;let gyy=LINE;while(gyy<H&&!S.g[gyy*W+Math.floor(gx)])gyy++;const X=WX+gx*CS,Y=WY+gyy*CS-40+Math.sin(T*6)*5;
    g.save();g.translate(X,Y);g.lineJoin='round';g.beginPath();g.moveTo(-11,-12);g.lineTo(11,-12);g.lineTo(0,6);g.closePath();g.strokeStyle=INK;g.lineWidth=5;g.stroke();g.fillStyle='#ffe27a';g.fill();g.restore()}
   this.fx.draw(g);
   /* callouts */
@@ -483,6 +496,6 @@ const Game={
   if(N.kind!=='sand')label(g,N.kind.toUpperCase(),x+w/2,y+h-8,10,'#ffe27a',INK,0)},
  art(g,t){drawArt(g,t)}
 };
-AP.register('sand',Game,{title:'Grain Drain',blurb:'Steer chunky blocks into a tall well, where they crumble into coloured sand. Join one colour from wall to wall and the whole mass drains away, dropping everything above it. Blocks keep coming: reach the goal before the pile tops the line.'});
-if(typeof module!=='undefined')module.exports={Sim,Game,levelDef,buildLevel,mkPiece,rotated,SHP,TUNE,ARC,arcLevel,GOALK,consts:{W,H,LINE,GEMN,CS,WX,WY}};
+AP.register('sand',Game,{big:true,title:'Grain Drain',blurb:'Steer chunky blocks into a tall well, where they crumble into coloured sand. Join one colour from wall to wall and the whole mass drains away, dropping everything above it. Blocks keep coming: reach the goal before the pile tops the line.'});
+if(typeof module!=='undefined')module.exports={setSize,dims:()=>({W,H,LINE,CS,BIG}),Sim,Game,levelDef,buildLevel,mkPiece,rotated,SHP,TUNE,ARC,arcLevel,GOALK,consts:{W,H,LINE,GEMN,CS,WX,WY}};
 })();

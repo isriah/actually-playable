@@ -8,7 +8,7 @@ const COATS=['#e2504c','#3b82d6','#f2a531','#39a86b','#8d5fd3','#e56aa6','#22a7b
 const WARN=10,STORM=7,GOAL=100,R0=46,RK=1.5,MS=[30,52,76],FOREST={kind:'forest'};
 const BINFO={cook:{name:'Cookhouse',fx:'Workers move faster'},depot:{name:'Depot',fx:'Extra drop-off spot'},hut:{name:'Hut',fx:'+1 worker moves in'},fence:{name:'Windbreak',fx:'Fire holds its heat'}};
 const dF=(x,y)=>Math.hypot(x-FIRE.x,y-FIRE.y);
-const REACH=60,SAFE=64,DK0=.1,DK1=.016;
+const BIGT=2.5,REACH=60,SAFE=64,DK0=.1,DK1=.016;
 function axe(g){g.strokeStyle='#7c4d28';g.lineWidth=2.4;g.lineCap='round';g.beginPath();g.moveTo(0,0);g.lineTo(0,-17);g.stroke();g.fillStyle='#c9d1de';g.beginPath();g.moveTo(-1,-18);g.lineTo(8,-20);g.lineTo(8,-11);g.lineTo(-1,-13);g.fill();g.fillStyle='#fff';g.fillRect(6.5,-19.5,1.5,8)}
 
 /* ---- sound (own little synth so chops and wind have their own voice) ---- */
@@ -139,27 +139,31 @@ const bearS=[0,1].map(f=>sprite(68,52,34,44,g=>{
  g.fillStyle='#e3ebf7';ell(g,25,-22,6.5,4.8);g.fillStyle='#a8323f';ell(g,25,-18.8,3.6,1.9);g.fillStyle='#fff';g.fillRect(22.6,-20.2,1.6,2);g.fillRect(26,-20.2,1.6,2);
  g.fillStyle='#22222c';ell(g,29.5,-23.6,2.5,2);dot(g,19.5,-27.6,1.5);g.strokeStyle='#22222c';g.lineWidth=1.5;g.lineCap='round';g.beginPath();g.moveTo(16,-31.4);g.lineTo(22,-29);g.stroke()}));
 
-const Camp={FOREST,
- bestLine(){const s=store.get('campStars',{});let n=0;for(const k in s)n+=s[k];return n?'Stars '+n:''},
- begin(arc){this.arc=arc||null;this.level=arc?arc.level:store.get('campLevel',1);this.setup()},
+const Camp={FOREST,FIRE,
+ lk(){return AP.lvKey?AP.lvKey('camp'):'campLevel'},
+ toW(p){return{x:(p.x-200)/this.z+FIRE.x,y:(p.y-400)/this.z+FIRE.y}},
+ bestLine(){let n=0;for(const key of['campStars','campStarsBig']){const s=store.get(key,{});for(const k in s)n+=s[k]}return n?'Stars '+n:''},
+ begin(arc){this.arc=arc||null;this.level=arc?arc.level:store.get(this.lk(),1);this.setup()},
  setup(){
-  const L=this.level,D=this.D=this.arc?Math.min(L+Math.floor(L/2),12):Math.min(L,24),E=Math.min(D,20);
+  const L=this.level,D=this.D=this.arc?Math.min(L+Math.floor(L/2),12):Math.min(L,24),E=Math.min(D,20),big=this.bigM=!this.arc&&!!(AP.big&&AP.big());
+  this.WW=big?680:400;this.WH=big?1280:760;FIRE.x=big?340:200;FIRE.y=big?640:400;this.far=big?580:330;this.z=1;
+  this.GOAL=big?200:100;this.RK=big?1.2:1.5;this.MS=big?[35,75,115,155]:[30,52,76];this.cap=big?92:80;
   /* difficulty dials, all eased in gradually by level */
-  const P=this.P={dk:1+.018*(D-1),storm:.6+.07*D,expo:Math.max(.7,1.3-.03*D),bearAt:D<2?1e9:Math.max(14,34-D),bearHp:D<12?3:4,bearGap:Math.max(9,17-.4*D),bearSp:Math.min(170,128+2.2*D),bearWait:Math.max(1.6,3-.07*D),scare:10,surv:D<16?6:5};
-  this.limit=Math.round(136-1.3*E);
-  this.storms=(D<3?[.55]:D<8?[.38,.74]:[.28,.54,.8]).map(f=>({at:Math.round(f*this.limit)}));
-  const kinds=[['wood',96],['surv',118],['crate',124],['surv',136],['coal',146],['surv',154],['surv',170],['coal',182],['surv',184],['surv',196]],sect=shuffle([0,1,2,3,4,5,6,7,8,9]),a0=rand(0,TAU),spots=[];
-  kinds.forEach(([kind,d],i)=>{let x,y;for(let k=0;k<30;k++){const a=a0+sect[i]*TAU/10+rand(-.08,.08)+k*.41;x=FIRE.x+Math.cos(a)*d;y=FIRE.y+Math.sin(a)*d;if(x>22&&x<340&&spots.every(o=>Math.hypot(o.x-x,o.y-y)>38))break}
+  const P=this.P={dk:1+.018*(D-1),storm:.6+.07*D,expo:Math.max(.7,1.3-.03*D),bearAt:D<2?1e9:Math.max(14,34-D),bearHp:D<12?3:4,bearGap:Math.max(9,17-.4*D),bearSp:Math.min(170,128+2.2*D),bearWait:Math.max(1.6,3-.07*D),scare:10,surv:big?(D<16?10:9):D<16?6:5};
+  this.limit=Math.round((136-1.3*E)*(big?BIGT:1));
+  this.storms=(big?(D<3?[.7]:D<8?[.36,.72]:D<16?[.25,.5,.75]:[.2,.4,.6,.8]):D<3?[.55]:D<8?[.38,.74]:[.28,.54,.8]).map(f=>({at:Math.round(f*this.limit)}));
+  const kinds=big?[['wood',100],['surv',114],['crate',130],['surv',132],['coal',150],['surv',148],['surv',164],['surv',180],['wood',192],['surv',196],['coal',216],['surv',214],['crate',234],['surv',232],['surv',250],['coal',272],['surv',268]]:[['wood',96],['surv',118],['crate',124],['surv',136],['coal',146],['surv',154],['surv',170],['coal',182],['surv',184],['surv',196]],nk=kinds.length,sect=shuffle(kinds.map((_,i)=>i)),a0=rand(0,TAU),spots=[];
+  kinds.forEach(([kind,d],i)=>{let x,y;for(let k=0;k<30;k++){const a=a0+sect[i]*TAU/nk+rand(-.08,.08)+k*.41;x=FIRE.x+Math.cos(a)*d;y=FIRE.y+Math.sin(a)*d;if(x>22&&x<(big?this.WW-22:340)&&spots.every(o=>Math.hypot(o.x-x,o.y-y)>38))break}
    spots.push({kind,d,x,y,thawed:false,left:kind==='wood'?7:kind==='coal'?9:0,pop:0,id:i})});
   this.items=spots.filter(o=>o.kind!=='surv');
-  this.trees=[];for(let gy=122,j=0;gy<706;gy+=27,j++)for(let gx=12+(j%2)*16;gx<396;gx+=32){const x=gx+rand(-7,7),y=gy+rand(-6,6);if(dF(x,y)<60||spots.some(o=>Math.hypot(o.x-x,o.y-6-y)<30))continue;this.trees.push({x,y,logs:3,alive:true,shake:0,fall:0,thaw:0,sc:rand(.56,.74),d:dF(x,y)})}
+  this.trees=[];for(let gy=big?18:122,j=0;gy<this.WH-54;gy+=27,j++)for(let gx=12+(j%2)*16;gx<this.WW-4;gx+=32){const x=gx+rand(-7,7),y=gy+rand(-6,6);if(dF(x,y)<60||spots.some(o=>Math.hypot(o.x-x,o.y-6-y)<30))continue;this.trees.push({x,y,logs:big?4:3,alive:true,shake:0,fall:0,thaw:0,sc:rand(.56,.74),d:dF(x,y)})}
   this.ppl=[];this.b=[];this.fly=[];this.swings=[];
-  Object.assign(this,{t:0,tm:0,H:14,Rv:R0+RK*14,started:false,over:false,phase:'play',endT:0,why:'',stormK:0,shake:0,intro:1.4,ms:0,pool:shuffle(['cook','depot','hut','fence']),cards:null,place:null,pdrag:false,
+  Object.assign(this,{t:0,tm:0,H:14,Rv:R0+this.RK*14,started:false,over:false,phase:'play',endT:0,why:'',stormK:0,shake:0,intro:1.4,ms:0,pool:shuffle(['cook','depot','hut','fence']),cards:null,place:null,pdrag:false,
    drag:null,hintTxt:'',hintAt:null,sparkT:0,tickN:-1,fireBump:0,told:{},peak:14,hold:false,handT:0,sndT:0,farT:0,chops:0,
    bear:{st:'away',x:-60,y:300,t:0,hp:3,tgt:null,a:0,spin:1,dir:1,walk:0,hit:0,next:P.bearAt}});
-  this.fx=new FX();this.fxS=new FX();
+  this.fx=new FX();this.fxS=new FX();{const f=this.fx,t0=f.text;f.text=(x,y,t,c,px=18,life)=>t0.call(f,x,y,t,c,px/this.z,life)}
   this.flakes=Array.from({length:90},()=>({x:rand(0,LW),y:rand(0,LH),v:rand(30,70),r:rand(1,2.6),ph:rand(0,9)}));
-  this.bgS=sprite(LW,LH,0,0,g=>snowGround(g,LW,LH),2);
+  this.bgS=sprite(this.WW,this.WH,0,0,g=>{snowGround(g,this.WW,this.WH);if(big)snowGround(g,this.WW,this.WH)},big?1:2);
   spots.filter(o=>o.kind==='surv').slice(0,P.surv).forEach(o=>this.spawn(o.x,o.y,true));
   hud('Kindle Camp','','');dock(null);
  },
@@ -184,7 +188,7 @@ const Camp={FOREST,
  say(m,k){if(k){if(this.told[k])return;this.told[k]=1}toast(m)},
  pickTree(s){let b=null,bs=1e9;for(const t of this.trees){if(!t.alive)continue;const sc=t.d+Math.hypot(t.x-s.x,t.y-s.y)*.4;if(sc<bs&&this.ppl.filter(q=>q!==s&&q.tree===t).length<2){bs=sc;b=t}}return b},
  dropFor(s){let b=FIRE,bd=dF(s.x,s.y);for(const d of this.b)if(d.type==='depot'&&!d.frozen){const k=Math.hypot(d.x-s.x,d.y-s.y);if(k<bd){bd=k;b=d}}return b},
- heat(v,x,y,coal,quiet){this.H=Math.min(GOAL,this.H+v);this.fireBump=1;if(this.sndT<=0){snd.feed();this.sndT=.09}
+ heat(v,x,y,coal,quiet){this.H=Math.min(this.GOAL,this.H+v);this.fireBump=1;if(this.sndT<=0){snd.feed();this.sndT=.09}
   if(!quiet)this.fx.text(x+rand(-8,8),y,'+'+Math.round(v*10),coal?'#ffd27a':'#ffe7b0',coal?21:17);this.fx.burst(FIRE.x,FIRE.y-14,['#ffb22e','#ff7a1a','#fff2a8'],coal?10:5,120)},
  deposit(s,at){const l=s.load;s.load=null;this.heat(l.v,at.x,at.y-(at===FIRE?52:70),l.k==='coal')},
  /* the player's own hands: one tap, one log */
@@ -196,17 +200,17 @@ const Camp={FOREST,
   if(o.left<=0){this.fx.text(o.x,o.y-40,'Used up','#fff',15);this.fx.puff(o.x,o.y-8,'#fff',8,60,5)}},
  hitBear(){const b=this.bear;if(this.handT>0)return;this.handT=.16;b.hp--;b.hit=1;tn(240,.08,'triangle',.06,120);this.fx.burst(b.x,b.y-22,['#fff','#dbe9fb'],12,170);this.fx.puff(b.x,b.y-22,'#fff',5,50,5);
   const a=Math.atan2(b.y-FIRE.y,b.x-FIRE.x);b.x+=Math.cos(a)*16;b.y+=Math.sin(a)*16;
-  if(b.hp<=0){b.st='flee';b.a=a;b.tgt=null;sfx.go();this.fx.text(clamp(b.x,60,340),clamp(b.y,150,680)-52,'Scared off!','#fff',18,1.2)}else if(b.st==='charge'){b.st='prowl';b.t=1.6;b.tgt=null}},
+  if(b.hp<=0){b.st='flee';b.a=a;b.tgt=null;sfx.go();this.fx.text(clamp(b.x,60,this.WW-60),clamp(b.y,150,this.WH-80)-52,'Scared off!','#fff',18,1.2)}else if(b.st==='charge'){b.st='prowl';b.t=1.6;b.tgt=null}},
  thawItem(o){o.thawed=true;o.pop=1;snd.freeze();this.fx.burst(o.x,o.y-16,['#bfe6ff','#fff','#8fd0ff'],16,170);this.fx.ring(o.x,o.y-12,26,'#fff');
-  if(o.kind==='crate'){o.gone=true;this.heat(6,0,0,true,true);sfx.size();this.fx.text(clamp(o.x,70,330),o.y-46,'Supplies! +60','#ffe08a',18,1.5)}
-  else this.fx.text(clamp(o.x,70,330),o.y-50,o.kind==='coal'?'Coal pile found!':'Wood stack found!','#fff',16,1.5)},
- canPlace(x,y){const d=dF(x,y);return d<this.Rv-16&&d>50&&y>150&&y<600&&x>34&&x<348&&this.b.every(b=>Math.hypot(b.x-x,b.y-y)>54)&&this.items.every(o=>o.gone||Math.hypot(o.x-x,o.y-y)>40)},
+  if(o.kind==='crate'){o.gone=true;this.heat(6,0,0,true,true);sfx.size();this.fx.text(clamp(o.x,70,this.WW-70),o.y-46,'Supplies! +60','#ffe08a',18,1.5)}
+  else this.fx.text(clamp(o.x,70,this.WW-70),o.y-50,o.kind==='coal'?'Coal pile found!':'Wood stack found!','#fff',16,1.5)},
+ canPlace(x,y){const d=dF(x,y);return d<this.Rv-16&&d>50&&(this.bigM||(y>150&&y<600&&x>34&&x<348))&&this.b.every(b=>Math.hypot(b.x-x,b.y-y)>54)&&this.items.every(o=>o.gone||Math.hypot(o.x-x,o.y-y)>40)},
  build(){const p=this.place,b={type:p.type,x:p.x,y:p.y,pop:1,frozen:false};this.b.push(b);this.pool=this.pool.filter(t=>t!==p.type);this.cards=null;this.place=null;this.pdrag=false;
   for(const t of this.trees)if(t.alive&&Math.hypot(t.x-b.x,t.y-b.y+8)<30){t.alive=false;t.fall=1;t.gone=true}
-  snd.build();this.shake=.15;this.fx.puff(b.x,b.y-16,'rgba(255,255,255,.95)',16,90,9);this.fx.burst(b.x,b.y-30,['#b0773f','#e8c692','#fff'],14,150);this.fx.text(clamp(b.x,90,310),b.y-74,BINFO[b.type].name+' built!','#fff',18);
-  if(b.type==='hut'){this.spawn(b.x,b.y+6);this.fx.text(clamp(b.x,90,310),b.y-94,'+1 worker','#ffe08a',16,1.4)}},
+  snd.build();this.shake=.15;this.fx.puff(b.x,b.y-16,'rgba(255,255,255,.95)',16,90,9);this.fx.burst(b.x,b.y-30,['#b0773f','#e8c692','#fff'],14,150);this.fx.text(clamp(b.x,90,this.WW-90),b.y-74,BINFO[b.type].name+' built!','#fff',18);
+  if(b.type==='hut'){this.spawn(b.x,b.y+6);this.fx.text(clamp(b.x,90,this.WW-90),b.y-94,'+1 worker','#ffe08a',16,1.4)}},
  cardRect(i){const n=this.cards.length,w=118,gap=8,x0=(LW-n*w-(n-1)*gap)/2;return{x:x0+i*(w+gap),y:616,w,h:118}},
- setPlace(p){const pl=this.place;if(p.y>606)return;pl.x=clamp(p.x,20,380);pl.y=p.y-26;pl.touched=true;pl.valid=this.canPlace(pl.x,pl.y)},
+ setPlace(p){const pl=this.place;if(p.y>606)return;const w=this.toW({x:clamp(p.x,20,this.WW-20),y:p.y-26});pl.x=w.x;pl.y=w.y;pl.touched=true;pl.valid=this.canPlace(pl.x,pl.y)},
  badgeY(o){return o.y-52},
  down(p){
   if(this.over||this.phase!=='play'||this.intro>.8)return;
@@ -214,18 +218,18 @@ const Camp={FOREST,
      let x=FIRE.x,y=FIRE.y+66;for(let k=0;k<24&&!this.canPlace(x,y);k++){const a=k*1.1,r2=62+k*3;x=FIRE.x+Math.cos(a)*r2;y=FIRE.y+Math.sin(a)*r2}
      this.place={type:this.cards[i],x,y,valid:this.canPlace(x,y),touched:false};this.pdrag=true;sfx.pop(3);return}}
    if(this.place){this.pdrag=true;this.setPlace(p)}return}
-  const b=this.bear;if(b.st!=='away'&&b.st!=='flee'&&Math.hypot(p.x-b.x,p.y-(b.y-18))<34){this.hitBear();return}
-  for(const o of this.items)if(o.thawed&&!o.gone&&o.left>0&&Math.abs(p.x-o.x)<22&&Math.abs(p.y-this.badgeY(o))<15){this.assignTap(o);return}
-  if(dF(p.x,p.y+10)<26){this.toggleHold();return}
-  let best=null,bd=20;for(const s of this.ppl){const d=Math.hypot(p.x-s.x,p.y-(s.y-14));if(d<bd){bd=d;best=s}}
+  p=this.toW(p);const k=1/this.z,b=this.bear;if(b.st!=='away'&&b.st!=='flee'&&Math.hypot(p.x-b.x,p.y-(b.y-18))<34*k){this.hitBear();return}
+  for(const o of this.items)if(o.thawed&&!o.gone&&o.left>0&&Math.abs(p.x-o.x)<22*k&&Math.abs(p.y-this.badgeY(o))<15*k){this.assignTap(o);return}
+  if(dF(p.x,p.y+10)<26*k){this.toggleHold();return}
+  let best=null,bd=20*k;for(const s of this.ppl){const d=Math.hypot(p.x-s.x,p.y-(s.y-14));if(d<bd){bd=d;best=s}}
   if(best){if(best.st==='ice'&&dF(best.x,best.y)>this.reach()+6){sfx.nope();this.say('Too far out. Grow the circle to reach them.');return}
    this.drag={s:best,ice:best.st==='ice',node:best.node,sx:p.x,sy:p.y,ox:best.x-p.x,oy:best.y-p.y,moved:false};return}
-  for(const o of this.items)if(o.thawed&&!o.gone&&o.left>0&&Math.hypot(p.x-o.x,p.y-o.y+12)<28){this.handGrab(o);return}
-  const t=this.hitT(p,22);if(t){if(t.d>this.reach()){if(this.farT<=0){this.farT=1.2;sfx.nope();this.say('Too deep in the snow. Grow the circle first.')}}else this.handChop(t)}},
+  for(const o of this.items)if(o.thawed&&!o.gone&&o.left>0&&Math.hypot(p.x-o.x,p.y-o.y+12)<28*k){this.handGrab(o);return}
+  const t=this.hitT(p,22*k);if(t){if(t.d>this.reach()){if(this.farT<=0){this.farT=1.2;sfx.nope();this.say('Too deep in the snow. Grow the circle first.')}}else this.handChop(t)}},
  hitT(p,r){let b=null,bd=r;for(const t of this.trees){if(!t.alive)continue;const d=Math.hypot(p.x-t.x,(p.y-(t.y-22*t.sc/.65))*.7);if(d<bd){bd=d;b=t}}return b},
- move(p){if(this.pdrag&&this.place){this.setPlace(p);return}const d=this.drag;if(!d)return;
-  if(!d.moved&&Math.hypot(p.x-d.sx,p.y-d.sy)>9){d.moved=true;sfx.pop(4);if(d.ice)d.s.held=true;else{d.s.st='drag';d.s.slot=-1}}
-  if(d.moved){d.s.x=clamp(p.x+d.ox,10,LW-10);d.s.y=clamp(p.y+d.oy,120,LH-20)}},
+ move(p){if(this.pdrag&&this.place){this.setPlace(p);return}const d=this.drag;if(!d)return;p=this.toW(p);
+  if(!d.moved&&Math.hypot(p.x-d.sx,p.y-d.sy)>9/this.z){d.moved=true;sfx.pop(4);if(d.ice)d.s.held=true;else{d.s.st='drag';d.s.slot=-1}}
+  if(d.moved){d.s.x=clamp(p.x+d.ox,10,this.WW-10);d.s.y=clamp(p.y+d.oy,this.bigM?20:120,this.WH-20)}},
  dropNode(s){for(const o of this.items)if(o.thawed&&!o.gone&&o.left>0&&Math.hypot(s.x-o.x,s.y-o.y)<32)return o;return this.hitT({x:s.x,y:s.y-12},26)?FOREST:null},
  up(){if(this.pdrag){this.pdrag=false;const pl=this.place;if(pl&&pl.touched){if(pl.valid)this.build();else{sfx.nope();this.say('Buildings go on warm ground, clear of the fire')}}return}
   const d=this.drag;this.drag=null;if(!d)return;const s=d.s;
@@ -237,7 +241,7 @@ const Camp={FOREST,
   if(s.st==='ice'){
    if(!s.held&&!storm&&dF(s.x,s.y)<this.Rv-4){s.thawP+=dt/1.1;if(Math.random()<dt*14)this.fx.add({k:'puff',x:s.x+rand(-11,11),y:s.y-rand(0,30),vy:34,size:1.8,life:.45,c:'#9fdcff'});
     if(s.thawP>=1){s.thawP=0;s.pop=1;snd.freeze();this.fx.burst(s.x,s.y-16,['#bfe6ff','#fff','#8fd0ff'],16,170);this.fx.ring(s.x,s.y-12,24,'#fff');
-     if(s.fresh){s.fresh=false;sfx.go();this.fx.text(clamp(s.x,80,320),s.y-52,'Rescued! +1 worker','#fff',17,1.5)}else this.fx.text(s.x,s.y-46,'Thawed!','#fff',16);
+     if(s.fresh){s.fresh=false;sfx.go();this.fx.text(clamp(s.x,80,this.WW-80),s.y-52,'Rescued! +1 worker','#fff',17,1.5)}else this.fx.text(s.x,s.y-46,'Thawed!','#fff',16);
      s.st='idle';this.toWork(s)}}
    else s.thawP=Math.max(0,s.thawP-dt);return}
   if(s.st==='drag')return;
@@ -262,12 +266,12 @@ const Camp={FOREST,
   if(s.st==='idle'&&s.load&&dF(s.x,s.y)<42)this.deposit(s,FIRE);
   if(storm&&dF(s.x,s.y)>Math.min(SAFE,this.Rv)){s.expo+=dt;if(s.expo>this.P.expo){if(s.node)s.prev=s.node;s.st='ice';s.load=null;s.tree=null;s.node=null;s.slot=-1;s.expo=0;s.thawP=0;s.scared=0;snd.freeze();this.shake=.3;this.fx.ring(s.x,s.y-16,24,'#bfe6ff');this.fx.text(s.x,s.y-46,'Frozen!','#bfe6ff',17,1.1)}}else s.expo=Math.max(0,s.expo-dt)},
  stepBear(dt,storm){const b=this.bear;if(b.hit>0)b.hit-=dt*4;
-  if(b.st==='away'){if(this.started&&this.t>=b.next&&!storm&&this.ppl.some(s=>s.st==='job')){b.st='prowl';b.hp=this.P.bearHp;b.t=0;b.a=rand(0,TAU);b.spin=Math.random()<.5?-1:1;b.x=FIRE.x+Math.cos(b.a)*330;b.y=FIRE.y+Math.sin(b.a)*330;tn(95,.5,'sawtooth',.05,60);this.fxS.text(LW/2,176,'A bear is prowling!','#fff',20,1.6)}return}
+  if(b.st==='away'){if(this.started&&this.t>=b.next&&!storm&&this.ppl.some(s=>s.st==='job')){b.st='prowl';b.hp=this.P.bearHp;b.t=0;b.a=rand(0,TAU);b.spin=Math.random()<.5?-1:1;b.x=FIRE.x+Math.cos(b.a)*Math.min(this.far,this.Rv+260);b.y=FIRE.y+Math.sin(b.a)*Math.min(this.far,this.Rv+260);tn(95,.5,'sawtooth',.05,60);this.fxS.text(LW/2,176,'A bear is prowling!','#fff',20,1.6)}return}
   let tx,ty,sp=66;const orbit=Math.max(this.Rv+46,112);
   if(b.st==='charge'){const s=b.tgt;if(!s||s.st!=='job'||dF(s.x,s.y)<this.Rv-2||storm){b.st='prowl';b.t=0;b.tgt=null}
    else if(Math.hypot(s.x-b.x,s.y-b.y)<15){if(s.node)s.prev=s.node;this.idle(s);s.load=null;s.scared=this.P.scare;this.shake=.3;tn(120,.3,'sawtooth',.05,70);sfx.nope();this.fx.text(s.x,s.y-48,'Yikes!','#ffd27a',17,1);this.fx.burst(s.x,s.y-16,['#fff','#ffd27a'],8,140);b.st='prowl';b.t=-1.5;b.tgt=null}
    else{tx=s.x;ty=s.y;sp=this.P.bearSp}}
-  if(b.st==='flee'){tx=FIRE.x+Math.cos(b.a)*460;ty=FIRE.y+Math.sin(b.a)*460;sp=210;if(dF(b.x,b.y)>340){b.st='away';b.next=this.t+this.P.bearGap;return}}
+  if(b.st==='flee'){tx=FIRE.x+Math.cos(b.a)*(this.far+130);ty=FIRE.y+Math.sin(b.a)*(this.far+130);sp=210;if(dF(b.x,b.y)>Math.min(this.far+10,this.Rv+270)){b.st='away';b.next=this.t+this.P.bearGap;return}}
   else if(b.st==='prowl'){b.a+=dt*.32*b.spin;tx=FIRE.x+Math.cos(b.a)*orbit;ty=FIRE.y+Math.sin(b.a)*orbit;b.t+=dt;
    if(b.t>this.P.bearWait&&!storm){let best=null,bd=200;for(const s of this.ppl){if(s.st!=='job'||dF(s.x,s.y)<this.Rv+6)continue;const d=Math.hypot(s.x-b.x,s.y-b.y);if(d<bd){bd=d;best=s}}
     if(best){b.st='charge';b.tgt=best;tn(110,.35,'sawtooth',.05,70)}else b.t=2}}
@@ -281,28 +285,29 @@ const Camp={FOREST,
   this.stormK=lerp(this.stormK,storm?1:ph==='warn'&&play?.2:0,1-Math.exp(-dt*(storm?5:1.6)));
   const k=this.stormK,wx=30+k*520;
   for(const f of this.flakes){f.x+=(wx+Math.sin(this.tm*1.3+f.ph)*12)*dt*(.6+f.r*.25);f.y+=f.v*(1+k*2.6)*dt;if(f.y>LH+5){f.y=-5;f.x=rand(-80,LW)}if(f.x>LW+5){f.x=-5;f.y=rand(0,LH)}}
-  const Rt=this.phase==='won'?330:this.phase==='lost'&&this.why==='fire'?0:R0+RK*this.H;this.Rv=lerp(this.Rv,Rt,1-Math.exp(-dt*(this.phase==='won'?2:3.5)));
+  this.z=lerp(this.z,this.bigM?clamp(186/(this.Rv+REACH+14),.6,1):1,1-Math.exp(-dt*2));
+  const Rt=this.phase==='won'?this.far:this.phase==='lost'&&this.why==='fire'?0:R0+this.RK*this.H;this.Rv=lerp(this.Rv,Rt,1-Math.exp(-dt*(this.phase==='won'?2:3.5)));
   for(const t of this.trees){if(t.shake>0)t.shake-=dt*3.5;if(!t.alive&&t.fall<1)t.fall=Math.min(1,t.fall+dt/.5);t.thaw=clamp(t.thaw+(t.d<this.Rv-4?dt*2:-dt*1.2),0,1)}
   for(const b of this.b){if(b.pop>0)b.pop=Math.max(0,b.pop-dt*2.6);b.frozen=dF(b.x,b.y)>this.Rv+8}
   for(const o of this.items)if(o.pop>0)o.pop=Math.max(0,o.pop-dt*2.5);
   for(const s of this.swings)s.t+=dt/.22;this.swings=this.swings.filter(s=>s.t<1);
   for(const f of this.fly){f.t+=dt/f.d;if(f.t>=1){f.done=true;if(play)this.heat(f.v,FIRE.x,FIRE.y-52,f.k==='coal')}}this.fly=this.fly.filter(f=>!f.done);
-  const fl=this.flame=clamp(.22+.78*this.H/GOAL,0,1)*(this.H>0?1:0);
+  const fl=this.flame=clamp(.22+.78*this.H/this.GOAL,0,1)*(this.H>0?1:0);
   this.sparkT-=dt;if(fl>0&&this.sparkT<=0){this.sparkT=rand(.06,.22)/fl;this.fx.add({k:'puff',x:FIRE.x+rand(-8,8),y:FIRE.y-14-fl*26,vx:rand(-14,14)+k*90,vy:-rand(40,90),size:rand(1,2),life:rand(.5,1),c:'#ffc55a'})}
   if(this.has('cook')&&Math.random()<dt*5){const b=this.b.find(x=>x.type==='cook');this.fx.add({k:'puff',x:b.x+14,y:b.y-52,vx:rand(-5,5)+k*70,vy:-24,size:3,life:1.2,c:'rgba(235,238,245,.6)'})}
   if(!play){this.endT+=dt;if(this.phase==='won'){for(const o of this.items)if(!o.thawed&&this.Rv>o.d)this.thawItem(o);this.hold=true;for(const s of this.ppl){if(s.st==='job')this.idle(s);this.stepW(s,dt,false,'calm')}if(this.endT>2&&!this.over)this.win()}else if(this.endT>1.3&&!this.over)this.lose();return}
   if(this.cards)return;
   if(this.started)this.t+=dt;
   for(const s of this.storms){if(!s.warned&&this.t>=s.at-WARN){s.warned=true;snd.warn();this.shake=.2}if(!s.hit&&this.t>=s.at){s.hit=true;snd.storm();this.shake=.5}
-   if(s.hit&&!s.done&&this.t>=s.at+STORM){s.done=true;sfx.go();this.fx.text(LW/2,170,'The blizzard has passed','#fff',20,1.6);if(this.hold)this.toggleHold()}}
+   if(s.hit&&!s.done&&this.t>=s.at+STORM){s.done=true;sfx.go();this.fxS.text(LW/2,170,'The blizzard has passed','#fff',20,1.6);if(this.hold)this.toggleHold()}}
   if(ph==='warn'){const n=Math.ceil(left);if(n!==this.tickN){this.tickN=n;if(n<=5)sfx.tick()}}
-  if(this.started)this.H-=((DK0+DK1*this.P.dk*Math.min(this.H,80))*(this.has('fence')?.6:1)+(storm?(this.has('fence')?.5:1)*this.P.storm:0))*dt;
+  if(this.started)this.H-=((DK0+DK1*this.P.dk*Math.min(this.H,this.cap))*(this.has('fence')?.6:1)+(storm?(this.has('fence')?.5:1)*this.P.storm:0))*dt;
   this.peak=Math.max(this.peak,this.H);
   for(const o of this.items)if(!o.thawed&&this.Rv>o.d+3)this.thawItem(o);
   for(const s of this.ppl)this.stepW(s,dt,storm,ph);
   this.stepBear(dt,storm);
-  if(this.ms<MS.length&&this.H>=MS[this.ms]&&this.pool.length){this.ms++;this.cards=this.pool.slice(0,3);this.place=null;if(this.drag){const s=this.drag.s;s.held=false;if(s.st==='drag')this.toWork(s);this.drag=null}sfx.size();return}
-  if(this.H>=GOAL){this.phase='won';this.endT=0;sfx.size();this.fx.ring(FIRE.x,FIRE.y,80,'#ffe08a');return}
+  if(this.ms<this.MS.length&&this.H>=this.MS[this.ms]&&this.pool.length){this.ms++;this.cards=this.pool.slice(0,3);this.place=null;if(this.drag){const s=this.drag.s;s.held=false;if(s.st==='drag')this.toWork(s);this.drag=null}sfx.size();return}
+  if(this.H>=this.GOAL){this.phase='won';this.endT=0;sfx.size();this.fx.ring(FIRE.x,FIRE.y,80,'#ffe08a');return}
   if(this.H<=0){this.H=0;this.phase='lost';this.why='fire';this.endT=0;this.shake=.5;snd.storm();return}
   if(this.t>=this.limit){this.phase='lost';this.why='time';this.endT=0;this.shake=.5;snd.storm();return}
   this.hints(ph);
@@ -322,16 +327,16 @@ const Camp={FOREST,
   else if(this.H<9)h='The fire is nearly out! Chop, chop, chop';
   else if(pile&&nW>=2)h=`Drag a worker onto the ${pile.kind==='coal'?'coal pile':'wood stack'} for bigger loads`;
   else if(pile)h=`Tap the ${pile.kind==='coal'?'coal pile':'wood stack'} to grab a load yourself`;
-  else if(this.H>80)h='Almost there. Push the heat to the flag!';
+  else if(this.H>this.GOAL*.8)h='Almost there. Push the heat to the flag!';
   this.hintTxt=h;this.hintAt=this.level===1&&!this.arc&&(this.chops<3||at!==tree)?at:null},
  stars(){const u=this.t/this.limit;return u<.62?3:u<.84?2:1},
  win(){this.over=true;const stars=this.stars(),n=this.ppl.filter(s=>s.st!=='ice'||!s.fresh).length;sfx.win();this.fxS.confetti();
   if(this.arc){AP.arcade.end(true,60+stars*40);return}
-  const st=store.get('campStars',{});st[this.level]=Math.max(st[this.level]||0,stars);store.set('campStars',st);
-  const sec=Math.round(this.t);this.level++;store.set('campLevel',this.level);
+  const sk=this.bigM?'campStarsBig':'campStars',st=store.get(sk,{});st[this.level]=Math.max(st[this.level]||0,stars);store.set(sk,st);
+  const sec=Math.round(this.t);this.level++;store.set(this.lk(),this.level);
   modal({title:'Camp is warm!',stars,text:`The whole clearing thawed in ${sec} seconds, with ${n} survivors around the fire.`+(stars<3?' Finish faster for more stars.':''),btns:[{t:'Next camp',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  lose(){this.over=true;sfx.lose();if(this.arc){AP.arcade.end(false);return}
-  modal({title:this.why==='fire'?'The fire went out':'The deep freeze hit',text:this.why==='fire'?'With no heat the snow closed back in. Keep chopping by hand whenever your workers are frozen, scared or sheltering. In a blizzard only the ring by the fire is safe.':`The camp only got to ${Math.round(-70+.4*this.peak)}°. Thaw survivors early by dragging them in, and move workers onto coal.`,btns:[{t:'Retry camp',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
+  modal({title:this.why==='fire'?'The fire went out':'The deep freeze hit',text:this.why==='fire'?'With no heat the snow closed back in. Keep chopping by hand whenever your workers are frozen, scared or sheltering. In a blizzard only the ring by the fire is safe.':`The camp only got to ${Math.round(-70+40*this.peak/this.GOAL)}°. Thaw survivors early by dragging them in, and move workers onto coal.`,btns:[{t:'Retry camp',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
 
  drawPerson(g,s,lift){const tm=this.tm,x=s.x,y=s.y,ice=s.st==='ice',far=ice&&!lift&&dF(x,y)>this.reach()+6;
   const fr=s.moving?1+Math.floor(s.walk)%2:0,bob=s.moving?Math.abs(Math.sin(s.walk*1.57))*1.5:s.st==='idle'?(s.scared>0?Math.sin(tm*40)*.8:Math.sin(tm*2.4+s.ph)*.5):0,sc=.84*(lift?1.2:1)*(1+s.pop*.3);
@@ -380,12 +385,12 @@ const Camp={FOREST,
   if(this.hold&&this.phase==='play'){const p=.5+.5*Math.sin(tm*6);chip(g,24+w,86,118);txt(g,'Holding at the fire',83+w,99,11.5,p>.5?'#d2384f':'#6a5a40')}
   if(ph!=='calm'){const p=.5+.5*Math.sin(tm*10),w2=ph==='storm'?212:250,s=1+(ph==='warn'?p*.04:0);g.save();g.translate(LW/2,136);g.scale(s,s);g.fillStyle='rgba(30,20,50,.3)';rr(g,-w2/2,-14,w2,34,17);g.fill();g.fillStyle=ph==='storm'?'#2f6fd0':`rgb(255,${60+p*40|0},${78+p*30|0})`;rr(g,-w2/2,-17,w2,34,17);g.fill();
    label(g,ph==='storm'?`BLIZZARD!  ${Math.ceil(left)}`:`BLIZZARD IN ${Math.ceil(left)} · CALL THEM IN`,0,1,ph==='storm'?19:15,'#fff','#2b1d3a',0);g.restore()}},
- drawThermo(g){const{x,top,bot}=TH,tm=this.tm,f=clamp(this.H/GOAL,0,1),sh=this.stormK>.5?Math.sin(tm*40)*1.2:0,gy=top+16,temp=Math.round(-70+.4*this.H);
+ drawThermo(g){const{x,top,bot}=TH,tm=this.tm,f=clamp(this.H/this.GOAL,0,1),sh=this.stormK>.5?Math.sin(tm*40)*1.2:0,gy=top+16,temp=Math.round(-70+40*this.H/this.GOAL);
   g.save();g.translate(sh,0);g.fillStyle='rgba(30,30,70,.25)';rr(g,x-16,top-18,32,bot-top+64,16);g.fill();g.fillStyle='#fffdf6';rr(g,x-16,top-21,32,bot-top+64,16);g.fill();
   g.fillStyle='#dfe6f2';rr(g,x-6,top-8,12,bot-top+8,6);g.fill();dot(g,x,bot+8,12);
   const c=`rgb(${lerp(70,255,f)|0},${lerp(150,110,f)|0},${lerp(255,50,f)|0})`,my=lerp(bot-6,gy,f);g.fillStyle=c;dot(g,x,bot+8,9*(1+this.fireBump*.15));rr(g,x-3.5,my,7,bot-my+6,3.5);g.fill();g.fillStyle='rgba(255,255,255,.55)';dot(g,x-3,bot+5,2.6);
   g.strokeStyle='#aab4c8';g.lineWidth=1.2;for(let i=0;i<=8;i++){const y=lerp(bot-6,gy,i/8);g.beginPath();g.moveTo(x+7,y);g.lineTo(x+(i%2?10:12),y);g.stroke()}
-  for(let i=this.ms;i<MS.length;i++){const y=lerp(bot-6,gy,MS[i]/GOAL);g.fillStyle='#f2a531';g.beginPath();g.moveTo(x-13,y-4);g.lineTo(x-7,y);g.lineTo(x-13,y+4);g.fill()}
+  for(let i=this.ms;i<this.MS.length;i++){const y=lerp(bot-6,gy,this.MS[i]/this.GOAL);g.fillStyle='#f2a531';g.beginPath();g.moveTo(x-13,y-4);g.lineTo(x-7,y);g.lineTo(x-13,y+4);g.fill()}
   g.strokeStyle='#7c4d28';g.lineWidth=1.8;g.beginPath();g.moveTo(x-11,gy+2);g.lineTo(x-11,gy-13);g.stroke();g.fillStyle='#ff4f6d';g.beginPath();g.moveTo(x-11,gy-13);g.lineTo(x+1,gy-9.5);g.lineTo(x-11,gy-6);g.fill();
   g.fillStyle='rgba(30,30,70,.25)';rr(g,x-27,bot+26,46,22,11);g.fill();g.fillStyle=f>.6?'#ff7a45':'#2f8fe0';rr(g,x-27,bot+23.5,46,22,11);g.fill();txt(g,temp+'°',x-4,bot+35.5,14.5,'#fff');g.restore()},
  drawCards(g){const tm=this.tm,pl=this.place;
@@ -396,10 +401,11 @@ const Camp={FOREST,
    txt(g,BINFO[c].name,r.x+r.w/2,r.y+81,14.5,'#2b1d3a');g.font='700 10.5px Nunito,system-ui,sans-serif';g.fillStyle='#6a5a40';g.fillText(BINFO[c].fx,r.x+r.w/2,r.y+99,r.w-8);g.restore()})},
  draw(g){
   const tm=this.tm,[ph,left]=this.phaseNow(),k=this.stormK,fl=this.flame||0,R=Math.max(0,this.Rv),play=this.phase==='play';
-  g.drawImage(this.bgS.c,0,0,LW,LH);
+  const z=this.z;g.fillStyle='#e6f0fa';g.fillRect(0,0,LW,LH);
   g.save();if(this.shake>0)g.translate(Math.sin(tm*70)*this.shake*7,Math.cos(tm*53)*this.shake*4);
+  g.save();g.translate(200,400);g.scale(z,z);g.translate(-FIRE.x,-FIRE.y);g.drawImage(this.bgS.c,0,0,this.WW,this.WH);
   /* the warm circle: thawed earth with a slushy rim */
-  if(R>3){g.fillStyle='rgba(110,150,210,.28)';ringPath(g,R+9,tm);g.fill();g.save();ringPath(g,R,tm);g.clip();blit(g,dirtS,FIRE.x,FIRE.y);
+  if(R>3){g.fillStyle='rgba(110,150,210,.28)';ringPath(g,R+9,tm);g.fill();g.save();ringPath(g,R,tm);g.clip();blit(g,dirtS,FIRE.x,FIRE.y,Math.max(1,(R+10)/205));
    const eg=g.createRadialGradient(FIRE.x,FIRE.y,R*.55,FIRE.x,FIRE.y,R+4);eg.addColorStop(0,'rgba(255,255,255,0)');eg.addColorStop(.86,'rgba(235,225,225,.18)');eg.addColorStop(1,'rgba(245,250,255,.85)');g.fillStyle=eg;g.fillRect(FIRE.x-R-8,FIRE.y-R-8,R*2+16,R*2+16);g.restore();
    g.strokeStyle='rgba(255,255,255,.9)';g.lineWidth=3;ringPath(g,R,tm);g.stroke();
    g.globalCompositeOperation='lighter';const wg=g.createRadialGradient(FIRE.x,FIRE.y-8,4,FIRE.x,FIRE.y-8,R*.9+20);wg.addColorStop(0,`rgba(255,160,60,${.3*fl+.08})`);wg.addColorStop(1,'rgba(255,120,30,0)');g.fillStyle=wg;g.fillRect(FIRE.x-R-30,FIRE.y-R-30,R*2+60,R*2+60);g.globalCompositeOperation='source-over'}
@@ -426,12 +432,13 @@ const Camp={FOREST,
   if(!this.over&&play)this.drawBadges(g);
   if(play&&this.H<9&&this.started)label(g,'Fire is dying!',FIRE.x,FIRE.y-40-fl*40+Math.sin(tm*8)*2,15,'#fff','#c8304d',4);
   if(dg){this.drawPerson(g,dg,true);const ins=dF(dg.x,dg.y)<R-4,n=dg.st==='ice'?null:this.dropNode(dg);label(g,dg.st==='ice'?(ins?'Let go to thaw':'Into the circle'):n===FOREST?'Chop':n?(n.kind==='coal'?'Haul coal':'Haul wood'):'Back to fire',dg.x,dg.y-78,15,'#fff','#2b1d3a',4)}
+  g.restore();
   /* snow and whiteout */
   g.fillStyle='#fff';g.strokeStyle='rgba(255,255,255,.8)';g.lineCap='round';
   for(const f of this.flakes){if(k>.3){g.lineWidth=f.r*.8;g.beginPath();g.moveTo(f.x,f.y);g.lineTo(f.x-(8+k*22)*f.r*.5,f.y-(2+k*5));g.stroke()}else{g.globalAlpha=.55+.3*Math.sin(f.ph+tm);dot(g,f.x,f.y,f.r)}}g.globalAlpha=1;
   const wo=this.phase==='lost'?Math.min(1,this.endT/1.2):0,kk=Math.max(k,wo);
-  if(kk>.02){g.fillStyle=`rgba(225,238,255,${kk*.3})`;g.fillRect(-10,-10,LW+20,LH+20);const v=g.createRadialGradient(FIRE.x,FIRE.y,Math.max(20,R*.7),FIRE.x,FIRE.y,R+260);v.addColorStop(0,'rgba(255,255,255,0)');v.addColorStop(1,`rgba(255,255,255,${kk*.8})`);g.fillStyle=v;g.fillRect(-10,-10,LW+20,LH+20)}
-  if(ph!=='calm'&&play){g.strokeStyle=`rgba(255,225,140,${.6+.3*Math.sin(tm*8)})`;g.lineWidth=3;g.setLineDash([9,6]);g.lineDashOffset=-tm*26;g.beginPath();g.arc(FIRE.x,FIRE.y,SAFE,0,TAU);g.stroke();g.setLineDash([]);label(g,'safe by the fire',FIRE.x,FIRE.y+SAFE+12,12,'#fff','#2b1d3a',3)}
+  if(kk>.02){g.fillStyle=`rgba(225,238,255,${kk*.3})`;g.fillRect(-10,-10,LW+20,LH+20);const v=g.createRadialGradient(200,400,Math.max(20,R*z*.7),200,400,R*z+260);v.addColorStop(0,'rgba(255,255,255,0)');v.addColorStop(1,`rgba(255,255,255,${kk*.8})`);g.fillStyle=v;g.fillRect(-10,-10,LW+20,LH+20)}
+  if(ph!=='calm'&&play){g.strokeStyle=`rgba(255,225,140,${.6+.3*Math.sin(tm*8)})`;g.lineWidth=3;g.setLineDash([9,6]);g.lineDashOffset=-tm*26;g.beginPath();g.arc(200,400,SAFE*z,0,TAU);g.stroke();g.setLineDash([]);label(g,'safe by the fire',200,400+SAFE*z+12,12,'#fff','#2b1d3a',3)}
   if(ph==='warn'&&play){g.strokeStyle=`rgba(255,70,90,${.35+.3*Math.sin(tm*10)})`;g.lineWidth=10;g.strokeRect(0,0,LW,LH)}
   if(this.phase==='won')label(g,'Warm at last!',LW/2,250,40*smooth(clamp(this.endT/.5,0,1)),'#fff','#c96a2a',8);
   g.restore();
@@ -441,7 +448,7 @@ const Camp={FOREST,
   if(this.cards&&play)this.drawCards(g);
   else if(!this.over&&play&&this.hintTxt){g.font='800 14px Nunito,system-ui,sans-serif';const w=Math.min(380,g.measureText(this.hintTxt).width+30),urgent=ph!=='calm'||this.H<9||this.bear.st==='charge';
    g.fillStyle='rgba(20,18,40,.3)';rr(g,LW/2-w/2,711,w,30,15);g.fill();g.fillStyle=urgent?'#3a1830':'rgba(28,26,58,.92)';rr(g,LW/2-w/2,708,w,30,15);g.fill();g.textAlign='center';g.textBaseline='middle';g.fillStyle=urgent?'#ffd9a0':'#fff';g.fillText(this.hintTxt,LW/2,723.5,370)}
-  const h=this.hintAt;if(h&&!this.cards&&play&&!this.drag&&this.intro<=0)hand(g,h.x+6,h.y-(h===FIRE?8:18),Math.max(0,Math.sin(tm*5)));
+  const h=this.hintAt;if(h&&!this.cards&&play&&!this.drag&&this.intro<=0)hand(g,200+(h.x-FIRE.x)*z+6,400+(h.y-FIRE.y)*z-(h===FIRE?8:18)*z,Math.max(0,Math.sin(tm*5)));
   this.fxS.draw(g);
   if(this.intro>0){const a=clamp(this.intro*2,0,1),s=1+Math.max(0,this.intro-1.1)*2;g.globalAlpha=a;g.save();g.translate(LW/2,270);g.scale(s,s);label(g,this.arc?'Warm the camp':'Camp '+this.level,0,0,this.arc?34:46,'#fff','#2b1d3a',9);g.restore();g.globalAlpha=1}
  },
@@ -464,5 +471,5 @@ const Camp={FOREST,
   g.fillStyle='#fff';for(const p of A.fl){const x=(p.x+t*26*p.r)%330-5,y=(p.y+t*30*p.r)%190-5;g.globalAlpha=.8;dot(g,x,y,p.r)}g.globalAlpha=1;
  }
 };
-AP.register('camp',Camp,{title:'Kindle Camp',blurb:"Tap trees to chop logs into the fire and grow the warm circle. Drag frozen survivors into the warmth and each one starts working for you. Scare off the bear, pick buildings as the heat climbs, and call everyone in before a blizzard."});
+AP.register('camp',Camp,{big:true,title:'Kindle Camp',blurb:"Tap trees to chop logs into the fire and grow the warm circle. Drag frozen survivors into the warmth and each one starts working for you. Scare off the bear, pick buildings as the heat climbs, and call everyone in before a blizzard."});
 })();

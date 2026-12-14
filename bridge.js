@@ -21,11 +21,21 @@ function mkPath(pts){
   near(x,y){let b=0,bd=1e9;for(let i=0;i<N;i++){const d=(X[i]-x)**2+(Y[i]-y)**2;if(d<bd){bd=d;b=i}}return{s:b*STEP,d:Math.sqrt(bd)}},
   trace(g,s0=0,s1=len){g.beginPath();for(let i=Math.ceil(s0/STEP),e=Math.floor(s1/STEP);i<=e;i++)g.lineTo(X[i],Y[i])}};
 }
-const RIV=mkPath([[450,60],[372,170],[290,272],[CX,CY],[110,472],[40,585],[-50,700]]);
-const uC=RIV.near(CX,CY).s,aR=RIV.at(uC).a,aB=aR-Math.PI/2,NX=Math.cos(aB),NY=Math.sin(aB);
-const ROAD=mkPath([[30,-50],[34,70],[52,180],[88,262],[CX-NX*100,CY-NY*100],[CX-NX*SPAN,CY-NY*SPAN],[CX,CY],[CX+NX*SPAN,CY+NY*SPAN],[CX+NX*100,CY+NY*100],[318,500],[338,600],[330,700],[322,810]]);
-const sA=ROAD.near(CX-NX*SPAN,CY-NY*SPAN).s,sB=ROAD.near(CX+NX*SPAN,CY+NY*SPAN).s,RL=ROAD.len;
-const TILES=[[82,372],[318,372]];
+/* ---- maps: Small is one crossing; Big is a longer river crossed by two roads, with a bridge on each ---- */
+function mkMap(o){
+ const riv=mkPath(o.riv),br=o.cross.map((c,i)=>{const[cx,cy]=c.at,uC=riv.near(cx,cy).s,aB=riv.at(uC).a-Math.PI/2,nx=Math.cos(aB),ny=Math.sin(aB),
+  road=mkPath([...c.pre,[cx-nx*100,cy-ny*100],[cx-nx*SPAN,cy-ny*SPAN],[cx,cy],[cx+nx*SPAN,cy+ny*SPAN],[cx+nx*100,cy+ny*100],...c.post]);
+  return{i,cx,cy,uC,aB,nx,ny,road,sA:road.near(cx-nx*SPAN,cy-ny*SPAN).s,sB:road.near(cx+nx*SPAN,cy+ny*SPAN).s,RL:road.len,badge:c.badge}});
+ return Object.assign({},o,{riv,br,bg:null})}
+const SMALL=mkMap({riv:[[450,60],[372,170],[290,272],[CX,CY],[110,472],[40,585],[-50,700]],
+ cross:[{at:[CX,CY],pre:[[30,-50],[34,70],[52,180],[88,262]],post:[[318,500],[338,600],[330,700],[322,810]],badge:[[66,78,1.45],[296,734,-1.6]]}],
+ tiles:[[82,372],[318,372]],boat:[368,104,2.3],mill:[176,126],cabins:[[196,654,.1,232,668]],blocks:[[82,372,30],[318,372,30],[176,130,62],[200,656,40]],smoke:[190,118],trees:54});
+const BIGM=mkMap({riv:[[450,30],[345,135],[250,235],[200,330],[190,440],[150,545],[70,650],[-40,740]],
+ cross:[{at:[250,235],pre:[[60,-50],[70,60],[120,135]],post:[[385,322],[450,340]],badge:[[86,84,1.1],[372,316,Math.PI+.4]]},
+        {at:[150,545],pre:[[-50,415],[15,462]],post:[[300,640],[335,710],[340,810]],badge:[[30,472,.6],[318,734,-1.6]]}],
+ tiles:[[366,228],[40,568]],boat:[362,100,2.35],mill:[62,318],cabins:[[205,702,.1,240,716],[336,456,-.2,302,474]],blocks:[[366,228,30],[40,568,30],[62,322,62],[208,704,40],[334,458,40]],smoke:[76,310],trees:46});
+const BIG={trucks:4,m:0,hearts:3}; /* Big: four times the trucks over two bridges, three hearts */
+const aB=SMALL.br[0].aB;
 
 /* ---- sprites (all drawn facing +x, seen from above) ---- */
 function wheels(g,xs,w){g.fillStyle='#1c212b';for(const x of xs){rr(g,x-3.2,-w/2-1.3,6.4,3.2,1.2);g.fill();rr(g,x-3.2,w/2-1.9,6.4,3.2,1.2);g.fill()}}
@@ -98,41 +108,42 @@ function roof(g,w,h,c){g.fillStyle='rgba(40,70,125,.25)';rr(g,-w/2+5,-h/2+7,w,h,
  g.fillStyle='#5b3a2c';g.fillRect(w*.2,-h*.28,7,7);g.fillStyle='#2b1d1a';g.fillRect(w*.2+1.5,-h*.28+1.5,4,4)}
 function pile(g,n,l){g.fillStyle='rgba(40,70,125,.2)';rr(g,-l/2+3,-n*2.2+4,l,n*4.6,3);g.fill();for(let i=0;i<n;i++)logL(g,-l/2+((i*7)%3)-1,-n*2.2+i*4.5+2.2,l,2.2)}
 
-let BG=null;
-function buildBG(){return sprite(LW,LH,0,0,g=>{
+let cur=null;
+function buildBG(M){const R=M.riv;return sprite(LW,LH,0,0,g=>{
  const sg=g.createLinearGradient(0,0,LW,LH);sg.addColorStop(0,'#f8fbff');sg.addColorStop(1,'#e1eaf6');g.fillStyle=sg;g.fillRect(0,0,LW,LH);
  for(let i=0;i<80;i++){g.fillStyle=i%2?'rgba(255,255,255,.6)':'rgba(170,194,228,.17)';ell(g,rand(0,LW),rand(0,LH),rand(18,60),rand(6,18))}
  g.lineJoin='round';g.lineCap='butt';
  const st=(P,w,c,s0,s1)=>{P.trace(g,s0,s1);g.lineWidth=w;g.strokeStyle=c;g.stroke()};
- st(RIV,2*HW+28,'#ffffff');st(RIV,2*HW+17,'#c9daee');st(RIV,2*HW+6,'#5a80b8');
- g.save();g.translate(0,3);st(RIV,2*HW,'#4298ea');st(RIV,2*HW*.72,'#378ade');st(RIV,2*HW*.38,'#2f7dd3');g.restore();
- const o={};for(let i=0;i<90;i++){const sd=i%2?1:-1,lat=sd*(HW-rand(0,6));RIV.at(rand(0,RIV.len),o);const x=o.x-Math.sin(o.a)*lat,y=o.y+Math.cos(o.a)*lat+3;g.fillStyle=i%3?'#eef5fd':'#d4e4f6';g.save();g.translate(x,y);g.rotate(rand(0,TAU));star(g,rand(2.5,6),rnd(3,4),.8,0);g.restore()}
- for(const[s0,s1]of[[0,sA],[sB,RL]]){st(ROAD,45,'#d6dfec',s0,s1);st(ROAD,37,'#b7c1d2',s0,s1);st(ROAD,30,'#8d97ab',s0,s1);st(ROAD,21,'#a2acbe',s0,s1);st(ROAD,12,'#8d97ab',s0,s1)}
- for(let i=0;i<70;i++){ROAD.at(rand(0,RL),o);if(Math.hypot(o.x-CX,o.y-CY)<64)continue;g.fillStyle='rgba(255,255,255,.35)';ell(g,o.x+rand(-12,12),o.y+rand(-12,12),rand(1.5,4),rand(1,2))}
- g.save();g.translate(CX,CY);g.rotate(aB);for(const sd of[-1,1]){g.save();g.scale(sd,1);g.fillStyle='#4d5668';rr(g,-76,-19.5,19,41,3);g.fill();g.fillStyle='#7d879b';rr(g,-76,-19.5,19,38,3);g.fill();g.fillStyle='#98a2b5';rr(g,-74.5,-17.5,16,34,2);g.fill();
-  for(let y=-17.5;y<16;y+=7){g.fillStyle='#ffd23f';g.fillRect(-61.5,y,3,3.5);g.fillStyle='#2b2f3a';g.fillRect(-61.5,y+3.5,3,3.5)}g.restore()}g.restore();
- /* sawmill yard and a cabin */
- g.save();g.translate(176,126);g.fillStyle='rgba(214,190,150,.55)';ell(g,4,8,58,34);g.save();g.rotate(-.12);roof(g,50,32,'#3d7ea6');g.restore();g.save();g.translate(-38,26);g.rotate(.3);pile(g,5,26);g.restore();g.save();g.translate(40,24);g.rotate(-.5);pile(g,4,22);g.restore();g.save();g.translate(8,36);pile(g,3,24);g.restore();g.restore();
- g.save();g.translate(196,654);g.rotate(.1);roof(g,36,26,'#b5523b');g.restore();g.save();g.translate(232,668);g.rotate(.9);pile(g,3,18);g.restore();
- const blocks=[[82,372,30],[318,372,30],[176,130,62],[200,656,40]],T=[];
- for(let k=0;k<700&&T.length<54;k++){const x=rand(-6,LW+6),y=rand(56,LH+4),r=[10,13,16][rnd(0,2)];
-  if(ROAD.near(x,y).d<24+r||RIV.near(x,y).d<HW+17+r||blocks.some(b=>Math.hypot(x-b[0],y-b[1])<b[2]+r)||T.some(q=>Math.hypot(x-q.x,y-q.y)<(r+q.r)*.7))continue;T.push({x,y,r})}
- for(let i=0;i<9;i++){const x=rand(10,LW-10),y=rand(70,LH-10);if(ROAD.near(x,y).d<26||RIV.near(x,y).d<HW+20)continue;g.fillStyle='rgba(40,70,125,.2)';ell(g,x+2,y+3,7,4.5);g.fillStyle='#8a95a8';ell(g,x,y,6,4.6);g.fillStyle='#b6c0d0';ell(g,x-1,y-1,4,2.8);g.fillStyle='#fff';ell(g,x-1,y-2.2,3.6,1.8)}
+ st(R,2*HW+28,'#ffffff');st(R,2*HW+17,'#c9daee');st(R,2*HW+6,'#5a80b8');
+ g.save();g.translate(0,3);st(R,2*HW,'#4298ea');st(R,2*HW*.72,'#378ade');st(R,2*HW*.38,'#2f7dd3');g.restore();
+ const o={};for(let i=0;i<90;i++){const sd=i%2?1:-1,lat=sd*(HW-rand(0,6));R.at(rand(0,R.len),o);const x=o.x-Math.sin(o.a)*lat,y=o.y+Math.cos(o.a)*lat+3;g.fillStyle=i%3?'#eef5fd':'#d4e4f6';g.save();g.translate(x,y);g.rotate(rand(0,TAU));star(g,rand(2.5,6),rnd(3,4),.8,0);g.restore()}
+ for(const B of M.br){
+  for(const[s0,s1]of[[0,B.sA],[B.sB,B.RL]]){st(B.road,45,'#d6dfec',s0,s1);st(B.road,37,'#b7c1d2',s0,s1);st(B.road,30,'#8d97ab',s0,s1);st(B.road,21,'#a2acbe',s0,s1);st(B.road,12,'#8d97ab',s0,s1)}
+  for(let i=0;i<70;i++){B.road.at(rand(0,B.RL),o);if(Math.hypot(o.x-B.cx,o.y-B.cy)<64)continue;g.fillStyle='rgba(255,255,255,.35)';ell(g,o.x+rand(-12,12),o.y+rand(-12,12),rand(1.5,4),rand(1,2))}
+  g.save();g.translate(B.cx,B.cy);g.rotate(B.aB);for(const sd of[-1,1]){g.save();g.scale(sd,1);g.fillStyle='#4d5668';rr(g,-76,-19.5,19,41,3);g.fill();g.fillStyle='#7d879b';rr(g,-76,-19.5,19,38,3);g.fill();g.fillStyle='#98a2b5';rr(g,-74.5,-17.5,16,34,2);g.fill();
+   for(let y=-17.5;y<16;y+=7){g.fillStyle='#ffd23f';g.fillRect(-61.5,y,3,3.5);g.fillStyle='#2b2f3a';g.fillRect(-61.5,y+3.5,3,3.5)}g.restore()}g.restore()}
+ /* sawmill yard and cabins */
+ g.save();g.translate(M.mill[0],M.mill[1]);g.fillStyle='rgba(214,190,150,.55)';ell(g,4,8,58,34);g.save();g.rotate(-.12);roof(g,50,32,'#3d7ea6');g.restore();g.save();g.translate(-38,26);g.rotate(.3);pile(g,5,26);g.restore();g.save();g.translate(40,24);g.rotate(-.5);pile(g,4,22);g.restore();g.save();g.translate(8,36);pile(g,3,24);g.restore();g.restore();
+ for(const c of M.cabins){g.save();g.translate(c[0],c[1]);g.rotate(c[2]);roof(g,36,26,'#b5523b');g.restore();g.save();g.translate(c[3],c[4]);g.rotate(.9);pile(g,3,18);g.restore()}
+ const rd=(x,y)=>Math.min(...M.br.map(B=>B.road.near(x,y).d)),T=[];
+ for(let k=0;k<700&&T.length<M.trees;k++){const x=rand(-6,LW+6),y=rand(56,LH+4),r=[10,13,16][rnd(0,2)];
+  if(rd(x,y)<24+r||R.near(x,y).d<HW+17+r||M.blocks.some(b=>Math.hypot(x-b[0],y-b[1])<b[2]+r)||T.some(q=>Math.hypot(x-q.x,y-q.y)<(r+q.r)*.7))continue;T.push({x,y,r})}
+ for(let i=0;i<9;i++){const x=rand(10,LW-10),y=rand(70,LH-10);if(rd(x,y)<26||R.near(x,y).d<HW+20||M.blocks.some(b=>Math.hypot(x-b[0],y-b[1])<b[2]))continue;g.fillStyle='rgba(40,70,125,.2)';ell(g,x+2,y+3,7,4.5);g.fillStyle='#8a95a8';ell(g,x,y,6,4.6);g.fillStyle='#b6c0d0';ell(g,x-1,y-1,4,2.8);g.fillStyle='#fff';ell(g,x-1,y-2.2,3.6,1.8)}
  T.sort((a,b)=>a.y-b.y);for(const q of T)blit(g,PINE[q.r===10?0:q.r===13?1:2],q.x,q.y);
 },3)}
 
 const FLOES=[];for(let i=0;i<22;i++)FLOES.push({u:rand(0,1),lat:rand(-HW+9,HW-9),r:rand(2.5,6.5),ro:rand(0,TAU),n:rnd(3,4)});
-function tpos(tr,o){const fc=tr.f-tr.len/2;ROAD.at(tr.dir>0?fc:RL-fc,o);if(tr.dir<0)o.a+=Math.PI;o.x-=Math.sin(o.a)*LANE;o.y+=Math.cos(o.a)*LANE;return o}
+function tpos(tr,o,B){const fc=tr.f-tr.len/2;B.road.at(tr.dir>0?fc:B.RL-fc,o);if(tr.dir<0)o.a+=Math.PI;o.x-=Math.sin(o.a)*LANE;o.y+=Math.cos(o.a)*LANE;return o}
 const P={},Q={};
+const isBig=()=>!!(AP.big&&AP.big()),lvKey=()=>AP.lvKey?AP.lvKey('bridge'):'bridgeLevel';
 
 const Game={
- bestLine(){const s=store.get('bridgeStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
- begin(arc){this.arc=arc||null;this.level=arc?Math.min(1+Math.round((arc.level-1)*1.5),16):store.get('bridgeLevel',1);this.setup()},
- /* the whole round is planned up front as a list of crossings that never overlap, with a reaction margin that shrinks each level */
- plan(){
-  /* difficulty dials, all driven by the level (arcade rounds ride the same curve, shorter and with a spare span more) */
+ bestLine(){const s=store.get(isBig()?'bridgeStarsBig':'bridgeStars',0);return s?`Best ${'★'.repeat(s)}${'☆'.repeat(3-s)}`:''},
+ begin(arc){this.arc=arc||null;this.big=!arc&&isBig();this.M=this.big?BIGM:SMALL;this.level=arc?Math.min(1+Math.round((arc.level-1)*1.5),16):store.get(lvKey(),1);this.setup()},
+ /* difficulty dials, all driven by the level (arcade rounds ride the same curve, shorter and with a spare span more) */
+ dials(){
   const arc=!!this.arc,L=Math.min(this.level,24);
-  const m=this.m=L<=5?1.95-.21*(L-1):L<=12?1.11-.058*(L-5):Math.max(.4,.704-.036*(L-12));            /* reaction margin between a truck and a boat */
+  const m=L<=5?1.95-.21*(L-1):L<=12?1.11-.058*(L-5):Math.max(.4,.704-.036*(L-12));            /* reaction margin between a truck and a boat */
   const nT=arc?Math.min(5+Math.round(L*.4),10):Math.min(7+Math.round(L*.6),19);  /* trucks to get across */
   const vT=Math.min(56+2.4*L,104),vB=Math.min(40+L,62);                             /* road and river speed */
   const pB=Math.min(.28+.012*L,.5),p2=L>=7?Math.min(.14+.02*(L-7),.4):0;         /* boat after trucks, second boat right behind */
@@ -140,74 +151,112 @@ const Game={
   const fast=k=>k>1?1+(k-1)*clamp((L-1)/4,.3,1):k;                               /* quick vehicles start only a little quicker */
   const tk=['log','log','van'];if(L>=3)tk.push('pickup');if(L>=8)tk.push('hauler');if(L>=13)tk.push('pickup');
   const bk=['logs'];if(L>=2)bk.push('cargo');if(L>=6)bk.push('tug');if(L>=10)bk.push('speed');
+  return{arc,L,m,nT,vT,vB,pB,p2,pBack,pGap,fast,tk,bk}},
+ /* the whole round is planned up front as a list of crossings that never overlap, with a reaction margin that shrinks each level */
+ plan(){
+  const D=this.dials();if(this.big)return this.planBig(D);
+  const{arc,L,m,nT,vT,vB,pB,p2,pBack,pGap,fast,tk,bk}=D,R=this.M.riv,{uC,sA,sB,RL}=this.M.br[0];this.m=m;
   const q=[],lastT={};let lastB=null,prev='',run=0,placed=0,need=0,tS=0,tE=-99,bE=-99;
   while(placed<nT){
    const isB=prev==='t'?(run>=4||Math.random()<pB+(run>=2?.15:0)):prev==='b'&&run<2&&Math.random()<p2;
    if(isB){const kind=bk[rnd(0,bk.length-1)],K=BK[kind],v=vB*fast(K.v),len=K.len,tin=(uC-24)/v;
     let a=prev==='t'?tE+RET+m+rand(0,.6):bE+rand(.5,1.5);const o=lastB;
-    if(o)while(a-tin<o.ts+(o.len+26)/o.v||a-tin+RIV.len/v<o.ts+(RIV.len+o.len+26)/o.v)a+=.15;
+    if(o)while(a-tin<o.ts+(o.len+26)/o.v||a-tin+R.len/v<o.ts+(R.len+o.len+26)/o.v)a+=.15;
     const it={k:'b',kind,v,len,w:K.w,ts:a-tin,a,b:a-tin+(uC+24+len)/v};q.push(it);lastB=it;bE=Math.max(bE,it.b);run=prev==='b'?run+1:1;prev='b'}
    else{const kind=tk[rnd(0,tk.length-1)],K=TK[kind],v=vT*fast(K.v),len=K.len,dir=Math.random()<pBack?-1:1,en=dir>0?sA:RL-sB,ex=dir>0?sB:RL-sA,tin=(en-4)/v;
     let a=prev==='b'?bE+DEP+m+rand(0,.6):prev?tS+(Math.random()<pGap?rand(3,4.6):rand(.6,2.2)):0;const o=lastT[dir];
     if(o)while(a-tin<o.ts+(o.len+14)/o.v||a-tin+RL/v<o.ts+(RL+o.len+14)/o.v)a+=.15;
-    const it={k:'t',kind,dir,v,len,w:K.w,en,ex,ts:a-tin,a,b:a-tin+(ex+len)/v};q.push(it);lastT[dir]=it;
+    const it={k:'t',br:0,kind,dir,v,len,w:K.w,en,ex,ts:a-tin,a,b:a-tin+(ex+len)/v};q.push(it);lastT[dir]=it;
     if(prev!=='t'){need++;run=0}run++;tS=a;tE=Math.max(tE,it.b);prev='t';placed++}
   }
-  const sh=3.6-Math.min(...q.map(o=>o.a));for(const o of q){o.ts+=sh;o.a+=sh;o.b+=sh}
+  const sh=3.6-Math.min(...q.map(o=>o.a));for(const o of q){o.ts+=sh;o.a+=sh;o.b+=sh;if(o.k==='b'){o.za=[o.a];o.zb=[o.b]}}
   q.sort((a,b)=>a.ts-b.ts);this.q=q;this.nT=nT;this.need=need;this.stock=need+(arc?(L<=4?3:L<=9?2:1):L<=2?3:L<=4?2:L<=9?1:0);
  },
+ /* Big: boats are laid out first (each one passes both bridges in turn), then every bridge fills the quiet stretches between boats with its own trucks */
+ planBig(D){
+  const{L,vT,vB,pB,p2,pBack,pGap,fast,tk,bk}=D,M=this.M,R=M.riv,m=this.m=D.m+BIG.m,nT=D.nT*BIG.trucks,boats=[],q=[];
+  const boat=(a0,r)=>{const kind=bk[rnd(0,bk.length-1)],K=BK[kind],v=vB*fast(K.v),len=K.len,tin=(M.br[0].uC-24)/v,o=boats[boats.length-1];
+   if(o)while(a0-tin<o.ts+(o.len+26)/o.v||a0-tin+R.len/v<o.ts+(R.len+o.len+26)/o.v)a0+=.15;
+   const ts=a0-tin,it={k:'b',kind,v,len,w:K.w,ts,r,za:M.br.map(b=>ts+(b.uC-24)/v),zb:M.br.map(b=>ts+(b.uC+24+len)/v)};boats.push(it);return it};
+  const tc=(2*SPAN+80)/(vT*.8);let t=0,planned=0;
+  while(planned<nT/2){let r=1;while(r<4&&Math.random()>pB+(r>=2?.15:0))r++;planned+=r;
+   let W=(boats.length?DEP+m:0)+rand(0,.6)+tc+RET+m+rand(0,.6);for(let i=1;i<r;i++)W+=Math.random()<pGap?rand(3,4.6):rand(.6,2.2);
+   let b=boat(t+W,r);if(Math.random()<p2)b=boat(b.zb[0]+rand(.5,1.5),1);t=b.zb[0]}
+  let need=0,end=0;const quota=[Math.ceil(nT/2),Math.floor(nT/2)];
+  M.br.forEach((B,j)=>{const last={};let left=quota[j];
+   for(let g=0;g<=boats.length&&left>0;g++){const lo=g?boats[g-1].zb[j]+DEP+m:j*1.3,hi=g<boats.length?boats[g].za[j]-RET-m:1e9,cap=g<boats.length?boats[g].r+1:left;
+    let a=lo+rand(0,.6),n=0;
+    while(n<cap&&left>0){const kind=tk[rnd(0,tk.length-1)],K=TK[kind],v=vT*fast(K.v),len=K.len,dir=Math.random()<pBack?-1:1,en=dir>0?B.sA:B.RL-B.sB,ex=dir>0?B.sB:B.RL-B.sA,tin=(en-4)/v,o=last[dir];
+     if(o)while(a-tin<o.ts+(o.len+14)/o.v||a-tin+B.RL/v<o.ts+(B.RL+o.len+14)/o.v)a+=.15;
+     const it={k:'t',br:j,kind,dir,v,len,w:K.w,en,ex,ts:a-tin,a,b:a-tin+(ex+len)/v};if(it.b>hi)break;
+     q.push(it);last[dir]=it;n++;left--;end=Math.max(end,it.b);a+=Math.random()<pGap?rand(3,4.6):rand(.6,2.2)}
+    if(n)need++}});
+  for(const b of boats)if(b.za[0]<end){b.a=b.za[0];b.b=b.zb[0];q.push(b)}
+  const sh=3.6-Math.min(...q.filter(o=>o.k==='t').map(o=>o.a));for(const o of q){o.ts+=sh;o.a+=sh;o.b+=sh;if(o.k==='b'){o.za=o.za.map(x=>x+sh);o.zb=o.zb.map(x=>x+sh)}}
+  q.sort((a,b)=>a.ts-b.ts);this.q=q;this.nT=nT;this.need=need;this.stock=need+(L<=2?4:L<=4?3:L<=9?2:1);
+ },
  setup(){
-  BG=BG||buildBG();this.plan();
-  Object.assign(this,{t:0,qi:0,trucks:[],barges:[],ext:0,target:0,used:0,crossed:0,over:false,ended:false,failT:-1,failK:'',winT:0,brk:0,shake:0,alarm:0,alT:0,tileP:0,depAt:-9,retAt:-9,smoke:0,intro:1.6,kd:false,dry:false});
+  const M=this.M=this.M||SMALL;M.bg=M.bg||buildBG(M);this.plan();
+  this.B=M.br.map(b=>Object.assign({},b,{ext:0,target:0,brk:0,mend:0,depAt:-9,retAt:-9,alarm:0}));
+  Object.assign(this,{t:0,qi:0,trucks:[],barges:[],used:0,crossed:0,lost:0,hearts:this.big?BIG.hearts:1,hurt:0,over:false,ended:false,failT:-1,failK:'',winT:0,shake:0,alT:0,tileP:0,smoke:0,intro:1.6,kd:{},dry:false});
   this.fx=new FX();this.fxS=new FX();
   hud('Pontoon Panic','Level '+this.level,`0/${this.nT}`);dock(null);
-  if(this.level===1&&!this.arc)toast('Tap anywhere to float the bridge out');
+  if(this.level===1&&!this.arc)toast(this.big?'Two bridges: tap near the one you want':'Tap anywhere to float the bridge out');
  },
- key(k,on){if(k!==' '&&k!=='Enter')return false;if(on&&!this.kd)this.toggle();this.kd=on;return true},
- down(){this.toggle()},move(){},up(){},
- toggle(){
-  if(this.over)return;
-  if(this.target){
-   if(this.trucks.some(tr=>tr.pass&&!tr.done)){sfx.nope();this.fx.text(CX,CY-46,'Truck on the bridge!','#fff',15,.9);return}
-   this.target=0;sfx.tap()}
+ key(k,on){const j=this.B.length<2?(k===' '||k==='Enter'?0:-1):(k===' '||k==='ArrowUp'||k==='1'?0:k==='Enter'||k==='ArrowDown'||k==='2'?1:-1);if(j<0)return false;if(on&&!this.kd[k])this.toggle(j);this.kd[k]=on;return true},
+ down(p){let j=0,bd=1e9;for(const B of this.B){const d=Math.hypot(p.x-B.cx,p.y-B.cy);if(d<bd){bd=d;j=B.i}}this.toggle(j)},move(){},up(){},
+ toggle(j=0){
+  const B=this.B[j];if(this.over||B.mend)return;
+  if(B.target){
+   if(this.trucks.some(tr=>tr.br===j&&tr.pass&&!tr.done&&tr.fall<0)){sfx.nope();this.fx.text(B.cx,B.cy-46,'Truck on the bridge!','#fff',15,.9);return}
+   B.target=0;sfx.tap()}
   else{
    if(this.stock<=0){sfx.nope();toast('No spans left!');this.tileP=1;this.dry=true;return}
-   this.stock--;this.used++;this.target=1;this.tileP=1;sfx.whoosh()}
+   this.stock--;this.used++;B.target=1;this.tileP=1;sfx.whoosh()}
  },
  splash(x,y,big){const f=this.fx;f.ring(x,y,big?12:7,'#fff',.75);if(big)f.ring(x,y,22,'#cfe9ff',.75);f.puff(x,y,'rgba(255,255,255,.9)',big?14:5,big?70:30,big?5:3);f.burst(x,y,['#fff','#cfe9ff','#8ccbff'],big?18:5,big?160:70)},
  fail(k){this.over=true;this.failK=k;this.failT=0;this.shake=1;sfx.nope()},
+ /* Big rounds are long, so an accident there costs a heart; the last heart (the only one in Small) ends the round */
+ strike(k,B){if(this.hearts>1){this.hearts--;this.hurt=1;this.shake=.8;sfx.nope();this.fx.text(B.cx,B.cy-52,'-1 ♥','#ff6b81',22,1.2);return}this.hearts=0;this.fail(k)},
  update(rdt){
-  const dt=rdt*(this.failT>=0?.4:1),T=this.t+=dt;
-  if(this.intro>0)this.intro-=rdt;if(this.tileP>0)this.tileP-=rdt*3;if(this.shake>0)this.shake-=rdt*2.2;if(this.brk)this.brk=Math.min(1,this.brk+dt*2.2);
+  const dt=rdt*(this.failT>=0?.4:1),T=this.t+=dt,R=this.M.riv;
+  if(this.intro>0)this.intro-=rdt;if(this.tileP>0)this.tileP-=rdt*3;if(this.shake>0)this.shake-=rdt*2.2;if(this.hurt>0)this.hurt-=rdt*1.6;
   while(this.qi<this.q.length&&this.q[this.qi].ts<=T){const it=this.q[this.qi++],o=Object.assign({f:(T-it.ts)*it.v,pass:0,done:0,fall:-1,cr:0,inz:0},it);
    if(it.k==='t')this.trucks.push(o);else{this.barges.push(o);if(T>.5)sfx.honk()}}
-  const pe=this.ext;this.ext=clamp(pe+(this.target?dt/DEP:-dt/RET),0,1);
-  if(pe<1&&this.ext===1){this.depAt=T;sfx.park();this.shake=Math.max(this.shake,.18);this.fx.ring(CX,CY,14,'#fff',.8);for(const k of[-40,-14,14,40])for(const s of[-1,1])this.splash(CX+NX*k-NY*s*24,CY+NY*k+NX*s*24,false)}
-  if(pe>=.5&&this.ext<.5)this.retAt=T;
-  if(pe>0&&this.ext===0)for(const sd of[-1,1])this.splash(CX+NX*sd*40,CY+NY*sd*40,false);
-  for(const tr of this.trucks){
-   if(tr.fall>=0){tr.fall+=dt;tr.f+=tr.v*dt*Math.max(0,1-tr.fall*2.6);if(tr.fall>=.3&&!tr.spl){tr.spl=1;tpos(tr,P);this.splash(P.x,P.y,true);sfx.gulp(0);this.shake=Math.max(this.shake,.6)}continue}
+  for(const B of this.B){const{cx,cy,nx,ny}=B;
+   if(B.brk){B.brk=Math.min(1,B.brk+dt*2.2);if(B.mend){if(B.brk>=1){B.brk=0;B.mend=0;B.ext=0;for(const sd of[-1,1])this.splash(cx+nx*sd*46,cy+ny*sd*46,false)}continue}}
+   const pe=B.ext;B.ext=clamp(pe+(B.target?dt/DEP:-dt/RET),0,1);
+   if(pe<1&&B.ext===1){B.depAt=T;sfx.park();this.shake=Math.max(this.shake,.18);this.fx.ring(cx,cy,14,'#fff',.8);for(const k of[-40,-14,14,40])for(const s of[-1,1])this.splash(cx+nx*k-ny*s*24,cy+ny*k+nx*s*24,false)}
+   if(pe>=.5&&B.ext<.5)B.retAt=T;
+   if(pe>0&&B.ext===0)for(const sd of[-1,1])this.splash(cx+nx*sd*40,cy+ny*sd*40,false)}
+  for(const tr of this.trucks){const B=this.B[tr.br];
+   if(tr.fall>=0){tr.fall+=dt;tr.f+=tr.v*dt*Math.max(0,1-tr.fall*2.6);if(tr.fall>=.3&&!tr.spl){tr.spl=1;tpos(tr,P,B);this.splash(P.x,P.y,true);sfx.gulp(0);this.shake=Math.max(this.shake,.6)}continue}
    tr.f+=tr.v*dt;
    if(!tr.pass&&tr.f>=tr.en+22){
-    if(this.ext>=.9&&this.target){tr.pass=1;if(T-this.depAt<.3)this.fx.text(CX,CY-50,'Just in time!','#ffd23f',17,1)}
-    else{tr.fall=0;sfx.vroom();if(!this.over)this.fail('splash')}}
-   if(tr.pass&&!tr.done&&tr.f-tr.len>=tr.ex){tr.done=1;this.crossed++;sfx.pop(this.crossed);tpos(tr,P);this.fx.text(P.x,P.y-16,'+1','#fff',18,.8);setPill(`${this.crossed}/${this.nT}`);
-    if(this.crossed>=this.nT&&!this.over){this.over=true;this.winT=.9}}
+    if(B.ext>=.9&&B.target&&!B.brk){tr.pass=1;if(T-B.depAt<.3)this.fx.text(B.cx,B.cy-50,'Just in time!','#ffd23f',17,1)}
+    else{tr.fall=0;this.lost++;sfx.vroom();if(!this.over)this.strike('splash',B)}}
+   if(tr.pass&&!tr.done&&tr.f-tr.len>=tr.ex){tr.done=1;this.crossed++;sfx.pop(this.crossed);tpos(tr,P,B);this.fx.text(P.x,P.y-16,'+1','#fff',18,.8);setPill(`${this.crossed}/${this.nT}`)}
   }
-  this.trucks=this.trucks.filter(tr=>tr.f-tr.len<RL+20&&tr.fall<1.5);
+  this.trucks=this.trucks.filter(tr=>tr.f-tr.len<this.B[tr.br].RL+20&&tr.fall<1.5);
   for(const b of this.barges){
    if(b.cr){b.cr+=dt;continue}
-   b.f+=b.v*dt;const inz=b.f>uC-20&&b.f-b.len<uC+20;
-   if(inz&&this.ext>.5){b.cr=.001;this.brk=.001;this.target=0;RIV.at(b.f,P);this.splash(P.x,P.y,true);this.fx.burst(CX,CY,['#e0b98a','#f59a23','#a86c39','#fff'],26,210);sfx.honk();if(!this.over)this.fail('crunch')}
-   else if(inz&&!b.inz){b.inz=1;if(T-this.retAt<.35)this.fx.text(CX,CY-50,'Close call!','#ffd23f',17,1)}
+   b.f+=b.v*dt;
+   for(const B of this.B){const inz=b.f>B.uC-20&&b.f-b.len<B.uC+20,bit=1<<B.i;
+    if(inz&&B.ext>.5&&!B.brk){B.brk=.001;B.target=0;R.at(b.f,P);this.splash(P.x,P.y,true);this.fx.burst(B.cx,B.cy,['#e0b98a','#f59a23','#a86c39','#fff'],26,210);sfx.honk();
+     if(this.over||this.hearts<=1)b.cr=.001;else{B.mend=1;for(const tr of this.trucks)if(tr.br===B.i&&tr.pass&&!tr.done&&tr.fall<0){tr.fall=0;this.lost++}}
+     if(!this.over)this.strike('crunch',B);if(b.cr)break}
+    else if(inz&&!(b.inz&bit)){b.inz|=bit;if(T-B.retAt<.35)this.fx.text(B.cx,B.cy-50,'Close call!','#ffd23f',17,1)}}
   }
-  this.barges=this.barges.filter(b=>b.f-b.len<RIV.len+10);
-  let al=0;
-  if(!this.over){const lv=this.level,lead=lv<=2?1.4:lv<=5?.9:lv<=10?.6:.4;
-   if(!this.target){for(const tr of this.trucks)if(!tr.pass&&(tr.en+22-tr.f)/tr.v<lead)al=1}
-   else for(const b of this.barges)if(b.f-b.len<uC+20&&(uC-20-b.f)/b.v<lead)al=2}
-  this.alarm=al;if(al){this.alT-=rdt;if(this.alT<=0){this.alT=.2;sfx.tick()}}
-  this.smoke-=dt;if(this.smoke<=0){this.smoke=.35;this.fx.add({k:'puff',x:190,y:118,vx:rand(5,10),vy:rand(-16,-10),size:rand(2.5,4),life:1.5,c:'rgba(120,132,156,.4)'})}
+  this.barges=this.barges.filter(b=>b.f-b.len<R.len+10);
+  if(!this.over&&this.crossed+this.lost>=this.nT){this.over=true;this.winT=.9}
+  let any=0;const lv=this.level,lead=lv<=2?1.4:lv<=5?.9:lv<=10?.6:.4;
+  for(const B of this.B){let al=0;
+   if(!this.over&&!B.brk){
+    if(!B.target){for(const tr of this.trucks)if(tr.br===B.i&&!tr.pass&&tr.fall<0&&(tr.en+22-tr.f)/tr.v<lead)al=1}
+    else for(const b of this.barges)if(b.f-b.len<B.uC+20&&(B.uC-20-b.f)/b.v<lead)al=2}
+   B.alarm=al;any|=al}
+  if(any){this.alT-=rdt;if(this.alT<=0){this.alT=.2;sfx.tick()}}
+  this.smoke-=dt;if(this.smoke<=0){this.smoke=.35;this.fx.add({k:'puff',x:this.M.smoke[0],y:this.M.smoke[1],vx:rand(5,10),vy:rand(-16,-10),size:rand(2.5,4),life:1.5,c:'rgba(120,132,156,.4)'})}
   this.fx.update(dt);this.fxS.update(rdt);
   if(this.failT>=0){this.failT+=rdt;if(this.failT>1.7&&!this.ended){this.ended=true;this.lose()}}
   if(this.winT>0){this.winT-=rdt;if(this.winT<=0&&!this.ended){this.ended=true;this.win()}}
@@ -215,58 +264,60 @@ const Game={
  lose(){
   if(this.arc){AP.arcade.end(false);return}sfx.lose();
   const dry=this.failK==='splash'&&this.stock<=0;
-  modal({title:this.failK==='crunch'?'Crunch!':'Splash!',text:this.failK==='crunch'?'A boat hit the bridge. Pull the spans back before anything on the river arrives.':dry?'Out of spans. Leave the bridge out while trucks keep coming, and only pull it back for boats.':'A truck drove off the open bridge. Float the spans out before trucks reach the bank.',
+  modal({title:this.failK==='crunch'?'Crunch!':'Splash!',text:(this.big?'That was your last heart. ':'')+(this.failK==='crunch'?'A boat hit the bridge. Pull the spans back before anything on the river arrives.':dry?'Out of spans. Leave the bridge out while trucks keep coming, and only pull it back for boats.':'A truck drove off the open bridge. Float the spans out before trucks reach the bank.'),
    btns:[{t:'Try again',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  win(){
   sfx.win();this.fxS.confetti();const spare=this.stock;
   if(this.arc){AP.arcade.end(true,Math.min(200,80+this.level*10+spare*20));return}
-  const stars=this.used<=this.need?3:this.used===this.need+1?2:1;
-  store.set('bridgeStars',Math.max(stars,store.get('bridgeStars',0)));this.level++;store.set('bridgeLevel',this.level);
-  modal({title:'All across!',stars,text:stars===3?`${this.nT} trucks over with the fewest launches possible.`:`${this.nT} trucks over in ${this.used} launches. It can be done in ${this.need}.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
+  const hit=this.big?BIG.hearts-this.hearts:0,stars=Math.max(1,(this.used<=this.need?3:this.used===this.need+1?2:1)-hit),sk=this.big?'bridgeStarsBig':'bridgeStars';
+  store.set(sk,Math.max(stars,store.get(sk,0)));this.level++;store.set(lvKey(),this.level);
+  modal({title:'All across!',stars,text:hit?`${this.crossed} of ${this.nT} trucks over, with ${hit} ${hit>1?'accidents':'accident'} on the way.`:stars===3?`${this.nT} trucks over with the fewest launches possible.`:`${this.nT} trucks over in ${this.used} launches. It can be done in ${this.need}.`,btns:[{t:'Next level',p:1,f:()=>this.setup()},{t:'Menu',f:()=>location.hash=''}]})},
  draw(g){
-  const T=this.t,sh=Math.max(0,this.shake);
+  const T=this.t,sh=Math.max(0,this.shake),M=this.M,R=M.riv;
   g.save();if(sh>0)g.translate(rand(-1,1)*sh*6,rand(-1,1)*sh*6);
-  blit(g,BG,0,0);
+  blit(g,M.bg,0,0);
   /* drifting ice and current streaks */
-  for(const f of FLOES){const u=(f.u*RIV.len+T*26)%RIV.len;RIV.at(u,P);const x=P.x-Math.sin(P.a)*f.lat,y=P.y+Math.cos(P.a)*f.lat+3;
+  for(const f of FLOES){const u=(f.u*R.len+T*26)%R.len;R.at(u,P);const x=P.x-Math.sin(P.a)*f.lat,y=P.y+Math.cos(P.a)*f.lat+3;
    g.save();g.translate(x,y);g.rotate(f.ro+T*.15);g.fillStyle='rgba(20,70,140,.22)';g.save();g.translate(1,1.6);star(g,f.r,f.n,.82,0);g.restore();g.fillStyle='rgba(255,255,255,.88)';star(g,f.r,f.n,.82,0);g.restore()}
   g.strokeStyle='rgba(255,255,255,.22)';g.lineWidth=1.4;g.lineCap='round';g.beginPath();
-  for(let i=0;i<16;i++){const u=((i*.0731+T*.058*(1+i%3*.2))%1)*RIV.len,lat=((i*37)%96)-48;RIV.at(u,P);RIV.at(u+12,Q);g.moveTo(P.x-Math.sin(P.a)*lat,P.y+Math.cos(P.a)*lat+3);g.lineTo(Q.x-Math.sin(Q.a)*lat,Q.y+Math.cos(Q.a)*lat+3)}
+  for(let i=0;i<16;i++){const u=((i*.0731+T*.058*(1+i%3*.2))%1)*R.len,lat=((i*37)%96)-48;R.at(u,P);R.at(u+12,Q);g.moveTo(P.x-Math.sin(P.a)*lat,P.y+Math.cos(P.a)*lat+3);g.lineTo(Q.x-Math.sin(Q.a)*lat,Q.y+Math.cos(Q.a)*lat+3)}
   g.stroke();
   /* boats: wake, shadow, hull */
-  for(const b of this.barges){RIV.at(b.f-b.len/2,P);const l=b.len/2,w=b.w/2,wb=Math.sin(T*6+b.len)*1.5,a=P.a+(b.cr?Math.sin(b.cr*30)*.03*Math.max(0,1-b.cr):0);
+  for(const b of this.barges){R.at(b.f-b.len/2,P);const l=b.len/2,w=b.w/2,wb=Math.sin(T*6+b.len)*1.5,a=P.a+(b.cr?Math.sin(b.cr*30)*.03*Math.max(0,1-b.cr):0);
    g.save();g.translate(P.x,P.y);g.rotate(a);
    if(!b.cr){g.strokeStyle='rgba(255,255,255,.5)';g.lineWidth=2;g.beginPath();g.moveTo(l-5,-w+1);g.quadraticCurveTo(l-30,-w-5,-l-24,-w-12-wb);g.moveTo(l-5,w-1);g.quadraticCurveTo(l-30,w+5,-l-24,w+12+wb);g.stroke();
     g.fillStyle='rgba(255,255,255,.3)';ell(g,-l-9,0,11+wb,w*.62);g.fillStyle='rgba(255,255,255,.4)';ell(g,l+1,0,4,w*.7)}
    g.fillStyle='rgba(8,40,95,.26)';rr(g,-l+3*Math.cos(a)+5*Math.sin(a),-w-3*Math.sin(a)+5*Math.cos(a),b.len,b.w,9);g.fill();
    blit(g,BK[b.kind].spr,0,0);g.restore()}
-  g.save();g.translate(CX,CY);g.rotate(aB);drawBridge(g,this.ext,aB,this.brk);g.restore();
+  for(const B of this.B){g.save();g.translate(B.cx,B.cy);g.rotate(B.aB);if(B.mend)g.globalAlpha=1-B.brk*.7;drawBridge(g,B.ext,B.aB,B.brk);g.restore();g.globalAlpha=1}
   /* trucks */
   const ts=this.trucks.slice().sort((a,b)=>a.f*a.dir-b.f*b.dir);
-  for(const tr of ts){if(tr.fall>=.3)continue;tpos(tr,P);g.save();g.translate(P.x+2,P.y+4);g.rotate(P.a);g.fillStyle='rgba(20,35,70,.26)';rr(g,-tr.len/2,-tr.w/2,tr.len,tr.w,3.5);g.fill();g.restore()}
-  for(const tr of ts){tpos(tr,P);const u=tr.fall;g.save();g.translate(P.x,P.y);
+  for(const tr of ts){if(tr.fall>=.3)continue;tpos(tr,P,this.B[tr.br]);g.save();g.translate(P.x+2,P.y+4);g.rotate(P.a);g.fillStyle='rgba(20,35,70,.26)';rr(g,-tr.len/2,-tr.w/2,tr.len,tr.w,3.5);g.fill();g.restore()}
+  for(const tr of ts){tpos(tr,P,this.B[tr.br]);const u=tr.fall;g.save();g.translate(P.x,P.y);
    if(u>=.3){const k=clamp((u-.3)/.9,0,1);g.globalAlpha=1-k;g.translate(0,3+k*4);g.rotate(P.a+.5*tr.dir+k*.4);g.scale(.8-k*.2,.8-k*.2);g.fillStyle='rgba(255,255,255,.5)';ell(g,0,0,tr.len*.6*(1+k),tr.w*(1+k))}
    else if(u>=0){g.rotate(P.a+u*1.6*tr.dir);const s=1-u*.65;g.scale(s,s)}
    else g.rotate(P.a);
    blit(g,TK[tr.kind].spr,0,0);g.restore();g.globalAlpha=1}
   /* signal lamps on both banks */
-  const ok=this.target&&this.ext>=.9,blink=this.alarm&&Math.sin(T*24)>0;
-  for(const sd of[-1,1]){const x=CX+NX*sd*70-NY*sd*24,y=CY+NY*sd*70+NX*sd*24,c=ok?'#3ddc6a':blink?'#fff':'#ff4757';
-   g.fillStyle='rgba(20,35,70,.25)';ell(g,x+2,y+3,5,3.5);g.fillStyle='#2b2f3a';dot(g,x,y,4.6);g.globalAlpha=.3;g.fillStyle=c;dot(g,x,y,9+Math.sin(T*5)*1.2);g.globalAlpha=1;dot(g,x,y,3.1);g.fillStyle='rgba(255,255,255,.7)';dot(g,x-1,y-1,1)}
+  for(const B of this.B){const ok=B.target&&B.ext>=.9,blink=B.alarm&&Math.sin(T*24)>0;
+   for(const sd of[-1,1]){const x=B.cx+B.nx*sd*70-B.ny*sd*24,y=B.cy+B.ny*sd*70+B.nx*sd*24,c=ok?'#3ddc6a':blink?'#fff':'#ff4757';
+    g.fillStyle='rgba(20,35,70,.25)';ell(g,x+2,y+3,5,3.5);g.fillStyle='#2b2f3a';dot(g,x,y,4.6);g.globalAlpha=.3;g.fillStyle=c;dot(g,x,y,9+Math.sin(T*5)*1.2);g.globalAlpha=1;dot(g,x,y,3.1);g.fillStyle='rgba(255,255,255,.7)';dot(g,x-1,y-1,1)}}
   /* span stock tiles */
-  for(const[x,y]of TILES){const s=1+Math.max(0,this.tileP)*.18;g.save();g.translate(x,y);g.scale(s,s);if(!this.stock)g.globalAlpha=.6;blit(g,TILE,0,0);g.globalAlpha=1;label(g,'×'+this.stock,0,11,15,this.stock?'#fff':'#ffb3b3','#143a85',3.5);g.restore()}
+  for(const[x,y]of M.tiles){const s=1+Math.max(0,this.tileP)*.18;g.save();g.translate(x,y);g.scale(s,s);if(!this.stock)g.globalAlpha=.6;blit(g,TILE,0,0);g.globalAlpha=1;label(g,'×'+this.stock,0,11,15,this.stock?'#fff':'#ffb3b3','#143a85',3.5);g.restore()}
   this.fx.draw(g);
-  if(this.alarm){const p=.5+.5*Math.sin(T*18);g.strokeStyle=`rgba(255,59,78,${.35+.5*p})`;g.lineWidth=4;g.beginPath();g.arc(CX,CY,44+p*6,0,TAU);g.stroke();if(this.level<=2)label(g,'TAP!',CX,CY-64-p*4,24,'#fff','#c81e3a',6)}
+  for(const B of this.B)if(B.alarm){const p=.5+.5*Math.sin(T*18);g.strokeStyle=`rgba(255,59,78,${.35+.5*p})`;g.lineWidth=4;g.beginPath();g.arc(B.cx,B.cy,44+p*6,0,TAU);g.stroke();if(this.level<=2)label(g,'TAP!',B.cx,B.cy-64-p*4,24,'#fff','#c81e3a',6)}
   g.restore();
   /* falling snow */
   g.fillStyle='rgba(255,255,255,.8)';for(let i=0;i<26;i++){const x=(i*97.3+T*(8+i%5*3)+Math.sin(T+i)*6)%LW,y=(i*53.7+T*(24+i%7*6))%LH;dot(g,x,y,.9+i%3*.45)}
   /* who is about to arrive */
-  for(let i=this.qi;i<this.q.length;i++){const it=this.q[i];if(it.ts-T>2.2)break;const p=.5+.5*Math.sin(T*10),x=it.k==='b'?368:it.dir>0?66:296,y=it.k==='b'?104:it.dir>0?78:734;
+  for(let i=this.qi;i<this.q.length;i++){const it=this.q[i];if(it.ts-T>2.2)break;const p=.5+.5*Math.sin(T*10),[x,y,ro]=it.k==='b'?M.boat:M.br[it.br].badge[it.dir>0?0:1];
    g.fillStyle='rgba(30,40,80,.25)';dot(g,x+1,y+3,17);g.fillStyle='#fff';dot(g,x,y,17);g.strokeStyle=it.k==='b'?`rgba(46,134,255,${.4+.6*p})`:`rgba(255,127,80,${.4+.6*p})`;g.lineWidth=3;g.beginPath();g.arc(x,y,15,0,TAU);g.stroke();
-   g.save();g.translate(x,y);g.rotate(it.k==='b'?aR:it.dir>0?1.45:-1.6);const sp=(it.k==='b'?BK:TK)[it.kind].spr;blit(g,sp,0,0,Math.min(.62,24/it.len));g.restore()}
+   g.save();g.translate(x,y);g.rotate(ro);const sp=(it.k==='b'?BK:TK)[it.kind].spr;blit(g,sp,0,0,Math.min(.62,24/it.len));g.restore()}
+  if(this.big)for(let i=0;i<BIG.hearts;i++){const on=i<this.hearts,s=on&&i===this.hearts-1&&this.hearts===1?1+.12*Math.sin(T*9):1;label(g,'♥',LW/2-24+i*24,74,24*s,on?'#ff4757':'rgba(120,135,160,.55)',on?'#fff':'rgba(255,255,255,.6)',4)}
+  if(this.hurt>0){g.fillStyle=`rgba(255,40,60,${.22*this.hurt})`;g.fillRect(0,0,LW,LH)}
   if(this.failT>=0){g.fillStyle=`rgba(255,40,60,${.22*Math.max(0,1-this.failT)})`;g.fillRect(0,0,LW,LH)}
   this.fxS.draw(g);
-  if(this.intro>0){g.globalAlpha=clamp(this.intro*2,0,1);const s=1+Math.max(0,this.intro-1.3)*2;g.save();g.translate(LW/2,230);g.scale(s,s);label(g,'Level '+this.level,0,0,44,'#fff','#143a85',9);label(g,`Get ${this.nT} trucks across`,0,38,18,'#fff','#143a85',5);g.restore();g.globalAlpha=1}
+  if(this.intro>0){g.globalAlpha=clamp(this.intro*2,0,1);const s=1+Math.max(0,this.intro-1.3)*2;g.save();g.translate(LW/2,this.big?390:230);g.scale(s,s);label(g,'Level '+this.level,0,0,44,'#fff','#143a85',9);label(g,`Get ${this.nT} trucks across`,0,38,18,'#fff','#143a85',5);g.restore();g.globalAlpha=1}
  },
  art(g,t){
   g.save();g.beginPath();g.rect(0,0,320,180);g.clip();
@@ -285,5 +336,5 @@ const Game={
   g.restore();
  }
 };
-AP.register('bridge',Game,{title:'Pontoon Panic',blurb:'One floating bridge, trucks on the road, barges on the river. Tap to float the spans out, tap again to pull them back. Every launch uses up a span, so do not fidget.'});
+AP.register('bridge',Game,{title:'Pontoon Panic',blurb:'One floating bridge, trucks on the road, barges on the river. Tap to float the spans out, tap again to pull them back. Every launch uses up a span, so do not fidget.',big:true});
 })();
