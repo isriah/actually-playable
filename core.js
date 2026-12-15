@@ -128,11 +128,16 @@ function renderMenu(){const wb=wantBig();for(const b of document.querySelectorAl
  const off=arcade.off(),tot=Object.keys(games).length,inN=arcade.pool().length;for(const b of document.querySelectorAll('[data-arc]')){const on=!off.includes(b.dataset.arc)||inN===tot;b.setAttribute('aria-pressed',on);b.textContent=on?'In arcade':'Not in arcade';b.setAttribute('aria-label',(on?'In arcade runs':'Left out of arcade runs')+': '+games[b.dataset.arc].meta.title+'. Tap to change.')}
  const mx=$('#arc_mix');if(mx)mx.textContent=inN===tot?`All ${tot} games are in the mix. Use the "In arcade" button on a game to leave it out.`:`${inN} of ${tot} games in the mix.`;
  const ab=store.get('arcBest',0),e=$('#best_arcade');e.textContent='Best run '+ab;e.hidden=!ab}
+/* a game must sit at the very top of the page: on iPhone a scroll offset left over from the menu (or a drag on the stage) slides the whole fixed stage off screen */
+let menuY=0;const pin=()=>{if(!$('#stage').hidden&&(window.scrollY||document.documentElement.scrollTop))window.scrollTo(0,0)};
+function stageOn(on){const r=document.documentElement;if(on){if(!$('#menu').hidden)menuY=window.scrollY||0;$('#menu').hidden=true;$('#stage').hidden=false;r.classList.add('play');window.scrollTo(0,0)}
+ else{$('#stage').hidden=true;$('#menu').hidden=false;r.classList.remove('play')}}
+addEventListener('scroll',pin,{passive:true});$('#stage').addEventListener('touchmove',e=>{if(e.cancelable)e.preventDefault()},{passive:false});
 function route(){const h=location.hash.slice(1),G=games[h];arcade.on=false;$('#restart').hidden=h==='arcade';frame.classList.remove('adon');
- if(h==='ads'&&window.AP.adReel){$('#menu').hidden=true;$('#stage').hidden=false;fit();dock(null);closeModal();scene=null;window.AP.adReel()}
- else if(h==='arcade'){$('#menu').hidden=true;$('#stage').hidden=false;arcade.start()}
- else if(G){$('#menu').hidden=true;$('#stage').hidden=false;fit();dock(null);scene=G;G.begin()}
- else{scene=null;closeModal();$('#stage').hidden=true;$('#menu').hidden=false;renderMenu()}}
+ if(h==='ads'&&window.AP.adReel){stageOn(true);fit();dock(null);closeModal();scene=null;window.AP.adReel()}
+ else if(h==='arcade'){stageOn(true);arcade.start()}
+ else if(G){stageOn(true);fit();dock(null);scene=G;G.begin()}
+ else{const was=!$('#stage').hidden;scene=null;closeModal();stageOn(false);renderMenu();if(was)window.scrollTo(0,menuY)}}
 /* register(key, Game, {title, blurb}); the game gets its own menu card and joins the arcade pool */
 function register(key,G,meta){G.meta=meta;games[key]=G}
 function boot(){/* installed app: ask the browser to keep saved progress rather than clear it when storage runs short */
