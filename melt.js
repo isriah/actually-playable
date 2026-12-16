@@ -3,10 +3,10 @@
 (()=>{
 const{$,LW,LH,TAU,COL,rnd,rand,clamp,lerp,smooth,shuffle,store,shade,rr,dot,ell,label,sprite,blit,sfx,FX,toast,modal,hud,setSub,setPill,dock}=AP;
 const K=.78,CY=450;                /* ground foreshortening, and the screen row the camera keeps the player near */
-const RANGE=92,SPEED=138,BURN=4,TANK=100;
+const RANGE=92,SPEED=138,BURN=4,BURNP=8,TANK=100; /* people thaw twice as fast as they used to and burn fuel at twice the rate, so a rescue costs the same */
 const BSL=[1.25,.016],TANKB=[160];
 const isBig=()=>!!(AP.big&&AP.big()),lvKey=()=>AP.lvKey?AP.lvKey('melt'):'meltLevel';
-const SLK=[1.75,.1,.028,.9],FUL=[2.3,.12,.02,1.3];
+const SLK=[1.75,.1,.028,1],FUL=[2.3,.12,.02,1.3];
 const PRI={person:0,fuel:1,stove:2,hut:3};
 const DIM={person:{w:36,d:28,h:62},fuel:{w:54,d:42,h:44},stove:{w:54,d:44,h:66},hut:{w:92,d:66,h:80}};
 const COATS=[['#e8455c','#ffd23f'],['#3f8cff','#ff8fb5'],['#34c27a','#ff7f50'],['#a55eea','#6fe3ff'],['#ffb21c','#2e86ff'],['#ff6fb5','#8fdc8a']];
@@ -163,7 +163,7 @@ const Melt={
  curveS(L,A,l,M){
   return{M,WW:760,cols:4,allow:L<=2?2:1,                       /* people sealed in, and how many you may lose */
    slack:Math.max(SLK[3],SLK[0]-SLK[1]*Math.min(l,6)-SLK[2]*Math.max(0,l-6)),base:Math.max(8,17-Math.min(l,6)-.2*Math.max(0,l-6)), /* countdown = base + route time x slack */
-   hp:4.4+l*.09,thick:L<5?0:Math.min(5,Math.floor(M/2),Math.floor((l-1)/3)), /* ice thickness; double-thick pillars from level 5 */
+   hp:2.2+l*.045,thick:L<5?0:Math.min(5,Math.floor(M/2),Math.floor((l-1)/3)), /* ice thickness; double-thick pillars from level 5 */
    swaps:Math.min(4,Math.floor((l+1)/3)),reach:L<4?1:L<9?2:3,             /* countdowns shuffled out of walking order */
    nS:L>=6?2:1,nH:L<2?0:L<6?1:L<12?2:3,           /* furnaces and huts */
    fuel:Math.max(FUL[3],FUL[0]-FUL[1]*Math.min(l,6)-FUL[2]*Math.max(0,l-6)),         /* fuel on the map, as a multiple of what the people alone need */
@@ -183,13 +183,13 @@ const Melt={
   const rows=Math.floor((WH-400)/175),cells=[];for(let r=0;r<rows;r++)for(let c=0;c<cols;c++)cells.push({c,r,x:125+c*170+rand(-36,36),y:150+r*175+rand(-42,42)});
   shuffle(cells);const take=f=>{const i=f?Math.max(0,cells.findIndex(f)):0;return cells.splice(i,1)[0]};
   const mk=(k,cell)=>{const b=Object.assign(mkIce(k),{x:cell.x,y:cell.y,st:'ice',pop:0,shake:0,heat:0,hx:0,R:0,warm:false});b.r=b.w*.46;
-   b.max=b.hp=k==='person'?C.hp+rand(0,1):k==='fuel'?3.4:k==='stove'?6.5:10.5+Math.min(L,20)*.2;b.pud=mkPud(b.x,b.y+4);this.puds.push(b.pud);this.blocks.push(b);return b};
+   b.max=b.hp=k==='person'?C.hp+rand(0,.5):k==='fuel'?3.4:k==='stove'?6.5:10.5+Math.min(L,20)*.2;b.pud=mkPud(b.x,b.y+4);this.puds.push(b.pud);this.blocks.push(b);return b};
   for(let i=0;i<nS;i++)mk('stove',take(q=>q.c>0&&q.c<cols-1&&q.r>0&&q.r<rows-1));
   for(let i=0;i<nH;i++)mk('hut',take());
   mk('fuel',take(q=>q.r>=rows-2));for(let i=1;i<nF;i++)mk('fuel',take());
   for(let i=0;i<M&&cells.length;i++){const b=mk('person',take());b.v=i%COATS.length;this.people.push(b)}
   for(const b of shuffle(this.people.slice()).slice(0,C.thick)){b.thick=true;b.max=b.hp=b.max*1.75;b.w*=1.28;b.h*=1.1;b.d*=1.25;b.r=b.w*.46}
-  const need=this.people.reduce((a,b)=>a+b.max,0)*BURN;let nL=clamp(Math.ceil((need*C.fuel-this.tank-45*nF)/22),1,B?22:9);
+  const need=this.people.reduce((a,b)=>a+b.max,0)*BURNP;let nL=clamp(Math.ceil((need*C.fuel-this.tank-45*nF)/22),1,B?22:9);
   while(nL-->0&&cells.length){const q=take();this.logs.push({x:q.x,y:q.y,bob:rand(0,6)})}
   this.deep=[];for(let i=0,tr=0;i<C.deep&&tr<60;tr++){const d={x:rand(120,WW-120),y:rand(140,WH-330),rx:rand(62,96),ry:rand(46,70),sd:rand(0,9)};
    if(this.deep.some(o=>Math.hypot(o.x-d.x,o.y-d.y)<150)||this.blocks.some(b=>Math.hypot(b.x-d.x,b.y-d.y)<d.rx*.55))continue;this.deep.push(d);i++}
@@ -253,7 +253,7 @@ const Melt={
   if(tg){
    const fr=tg.hp/tg.max,D=iceDims(tg,fr),dx=p.x-tg.x,dy=(p.y-tg.y)*K,dl=Math.hypot(dx,dy)||1,hx=tg.x+dx/dl*D.w*.34,hy=tg.y*K-D.h*.45+dy/dl*D.dk*.6;
    p.face=tg.x>=p.x?1:-1;const a=p.aim=Math.atan2(hy-(p.y*K-20),hx-(p.x+p.face*3)),nx=p.x+p.face*3+Math.cos(a)*18,ny=p.y*K-20+Math.sin(a)*18,dist=Math.hypot(hx-nx,hy-ny);
-   this.fuel-=BURN*dt;tg.shake=.08;tg.heat=Math.min(1,tg.heat+dt*7);tg.hx=dx/dl;
+   this.fuel-=(tg.k==='person'?BURNP:BURN)*dt;tg.shake=.08;tg.heat=Math.min(1,tg.heat+dt*7);tg.hx=dx/dl;
    this.flAcc+=dt*95;while(this.flAcc>=1){this.flAcc--;const sp=rand(300,380),sd=rand(-.11,.11);this.fl.push({x:nx,y:ny,vx:Math.cos(a+sd)*sp,vy:Math.sin(a+sd)*sp,t:0,life:dist/sp*rand(.85,1.12),s:rand(.8,1.2)})}
    this.stAcc+=dt*26;while(this.stAcc>=1){this.stAcc--;
     fx.add({k:'puff',x:hx+rand(-8,8),y:hy+rand(-10,6),vx:rand(-16,16),vy:rand(-70,-30),size:rand(3.5,7),life:rand(.5,1),c:'rgba(255,255,255,.75)'});

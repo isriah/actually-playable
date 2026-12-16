@@ -130,9 +130,11 @@ function renderMenu(){const wb=wantBig();for(const b of document.querySelectorAl
  const ab=store.get('arcBest',0),e=$('#best_arcade');e.textContent='Best run '+ab;e.hidden=!ab}
 /* a game must sit at the very top of the page: on iPhone a scroll offset left over from the menu (or a drag on the stage) slides the whole fixed stage off screen */
 let menuY=0;const pin=()=>{if(!$('#stage').hidden&&(window.scrollY||document.documentElement.scrollTop))window.scrollTo(0,0)};
-function stageOn(on){const r=document.documentElement;if(on){if(!$('#menu').hidden)menuY=window.scrollY||0;$('#menu').hidden=true;$('#stage').hidden=false;r.classList.add('play');window.scrollTo(0,0)}
- else{$('#stage').hidden=true;$('#menu').hidden=false;r.classList.remove('play')}}
+function stageOn(on){const r=document.documentElement;if(on){if(!$('#menu').hidden)menuY=window.scrollY||0;$('#menu').hidden=true;$('#stage').hidden=false;r.classList.add('ingame');window.scrollTo(0,0)}
+ else{$('#stage').hidden=true;$('#menu').hidden=false;r.classList.remove('ingame')}}
 addEventListener('scroll',pin,{passive:true});$('#stage').addEventListener('touchmove',e=>{if(e.cancelable)e.preventDefault()},{passive:false});
+/* trackpads and mouse wheels: no page scroll or elastic bounce behind a game (ctrl+wheel still zooms) */
+$('#stage').addEventListener('wheel',e=>{if(e.cancelable&&!e.ctrlKey)e.preventDefault()},{passive:false});
 function route(){const h=location.hash.slice(1),G=games[h];arcade.on=false;$('#restart').hidden=h==='arcade';frame.classList.remove('adon');
  if(h==='ads'&&window.AP.adReel){stageOn(true);fit();dock(null);closeModal();scene=null;window.AP.adReel()}
  else if(h==='arcade'){stageOn(true);arcade.start()}
