@@ -71,8 +71,9 @@ function modal(o){$('#mT').textContent=o.title;$('#mP').textContent=o.text||'';
  const b=$('#mB');b.innerHTML='';o.btns.forEach(x=>{const e=document.createElement('button');e.textContent=x.t;if(x.p)e.className='pri';e.onclick=()=>{closeModal();const ad=x.ad!=null?x.ad:/next|again|retry|new run/i.test(x.t);if(ad&&window.AP.adBreak)window.AP.adBreak(()=>x.f());else x.f()};b.appendChild(e)});
  $('#modal').hidden=false;b.firstChild&&b.firstChild.focus()}
 function closeModal(){$('#modal').hidden=true}
-function hud(t,s,pill){$('#hudT').textContent=arcade.on?`Round ${arcade.round} · ${arcade.score} pts`:t;setSub(s);setPill(pill||'');closeModal()}
-function setSub(s){if(arcade.on)s='\u2665'.repeat(arcade.lives)+(s?' · '+s:'');const e=$('#hudS');if(e.textContent!==s)e.textContent=s}
+function hud(t,s,pill){const a=arcade.on,A=$('#hudA');$('#hudT').textContent=a?games[arcade.nextKey].meta.title:t;A.hidden=!a;A.textContent=a?`${'\u2665'.repeat(arcade.lives)} · Round ${arcade.round} · ${arcade.score} pts`:'';setSub(s);setPill(pill||'');closeModal()}
+/* in an arcade run the round line carries lives, round and score, and a game's own level number means nothing */
+function setSub(s){s=s||'';if(arcade.on)s=s.replace(/^(Big · )?Level \d+( · )?/,'');const e=$('#hudS');if(e.textContent!==s)e.textContent=s}
 function setPill(s,warn){const e=$('#pill');e.hidden=!s;if(e.textContent!==s)e.textContent=s;e.classList.toggle('warn',!!warn)}
 function dock(items){const d=$('#dock');d.innerHTML='';d.hidden=!items||!items.length;(items||[]).forEach(o=>{const e=document.createElement('button');e.id='dk_'+o.id;e.innerHTML=`<svg viewBox="0 0 24 24">${o.icon}</svg><span>${o.label}</span><b>${o.n}</b>`;e.setAttribute('aria-label',o.aria||o.label);e.onclick=o.fn;d.appendChild(e)})}
 function dockSet(id,n){const e=$('#dk_'+id);if(!e)return;e.querySelector('b').textContent=n;e.disabled=n<=0}

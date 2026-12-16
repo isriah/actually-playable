@@ -64,7 +64,8 @@ html.ingame,html.ingame body{overflow:hidden;overscroll-behavior:none;height:100
 .hud button svg{width:56%;height:56%}
 .ht{flex:1;line-height:1.05;color:#2b1d3a;text-shadow:0 1px 0 rgba(255,255,255,.75);white-space:nowrap;overflow:hidden}
 #hudT{font:800 max(15px,calc(19*var(--u))) "Baloo 2",sans-serif;display:block}
-#hudS{font:800 max(12px,calc(12.5*var(--u))) Nunito;font-variant-numeric:tabular-nums}
+#hudS,#hudA{font:800 max(12px,calc(12.5*var(--u)))/1.05 Nunito;font-variant-numeric:tabular-nums}
+#hudA{display:block}#hudT:has(+#hudA:not([hidden])){font-size:max(15px,calc(17*var(--u)));line-height:1}
 #pill{flex:none;background:#2f3b66;color:#fff;font:800 max(15px,calc(18*var(--u))) "Baloo 2",sans-serif;padding:calc(3*var(--u)) calc(13*var(--u)) calc(1*var(--u));border-radius:99px;box-shadow:0 3px 0 rgba(30,20,50,.28);font-variant-numeric:tabular-nums;white-space:nowrap}
 #pill.warn{background:#ff3b4e;animation:beat .5s infinite alternate}
 #frame.adon .hud,#frame.adon #dock{display:none}
@@ -105,7 +106,7 @@ html.ingame,html.ingame body{overflow:hidden;overscroll-behavior:none;height:100
  <canvas id="cv"></canvas>
  <div class="hud">
   <button id="back" aria-label="Back to menu"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-  <div class="ht"><span id="hudT"></span><span id="hudS"></span></div>
+  <div class="ht"><span id="hudT"></span><span id="hudA" hidden></span><span id="hudS"></span></div>
   <span id="pill" hidden></span>
   <button id="snd" aria-label="Sound on or off"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path class="x" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
   <button id="restart" aria-label="Restart level"><svg viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M5 3.5V8h4.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
