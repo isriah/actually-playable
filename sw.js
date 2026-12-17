@@ -1,7 +1,7 @@
 /* Offline support for the installed app.
    Online: always fetch fresh files (so new game versions show up at once) and keep a copy.
    Offline: serve the last copy. The file list is read from the page itself, so there is nothing to maintain here. */
-const CACHE='actually-playable-53255131d8';
+const CACHE='actually-playable-07c7c82d7a';
 const put=(req,res)=>caches.open(CACHE).then(c=>c.put(req,res)).catch(()=>{});
 async function precache(){
   const c=await caches.open(CACHE);
