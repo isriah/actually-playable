@@ -108,10 +108,15 @@ function drawSpr(g,s,x,y,sc,rot,flip,dark){g.save();g.translate(x,y);if(rot)g.ro
    types/lo/hi: how much clutter; dig: most buried things one order may ask for; pad: orders may be topped up with buried things;
    cap: open tray slots; cover: share of a thing hidden before it counts as buried; sig: clump spread (tighter piles bury more);
    trW: how strongly new orders favour what is waiting in the tray; hints: Find uses */
-function dials(D){const k=clamp((D-1)/19,0,1),lo=Math.min(7,4+Math.floor((D+4)/8));
- return{types:Math.min(KEYS.length,(D<2?5:6)+Math.round((D-1)*.65)),lo,hi:Math.min(10,lo+(D<2?1:2)+Math.floor(D/10)),
-  dig:D<3?0:D<4?1:D<10?2:D<16?3:4,pad:D>=3,cap:D<4?7:D<22?6:5,cover:lerp(.2,.12,k),sig:lerp(38,28,k),
-  trW:D<3?4:D<4?1:D<5?.6:Math.max(.08,.12-(D-5)*.003),hints:D<10?3:D<16?2:1}}
+function dials(D,arc){const k=clamp((D-1)/19,0,1);
+ const d={types:D<2?5:7,lo:4,hi:D<2?5:6,dig:D<3?0:D<4?1:D<10?2:D<16?3:4,pad:D>=3,cap:D<4?7:6,cover:lerp(.2,.12,k),sig:lerp(38,28,k),
+  trW:D<3?4:D<4?1:D<5?.6:Math.max(.08,.12-(D-5)*.003),hints:D<10?3:D<16?2:1,backs:1};
+ if(arc||D<3)return d;
+ /* solo levels: 1-2 are a gentle start, then the room fills up fast (about 70 things at 3, 125 at 5, 195 at 10, 240 at 20).
+    The clutter is spread wider, and counts as buried a little later, so a packed room stays playable */
+ const q=clamp((D-3)/17,0,1);d.types=Math.min(KEYS.length,Math.round(9+(D-3)*1.2));
+ const per=(245-175*Math.exp(-(D-3)/5.5))/d.types;d.lo=Math.round(per*.85);d.hi=Math.round(per*1.15);
+ d.sig=60;d.cover=lerp(.32,.24,q);d.trW=lerp(2,.3,q);d.cap=D<5?7:D<22?6:5;d.backs=D<12?1:2;return d}
 
 /* ---------- the room: an isometric cutaway, painted once into an offscreen canvas ---------- */
 const A=520,CX=560,Y0=160,WALL=150,WW=1120,WH=770;
@@ -254,7 +259,7 @@ const Tidy={
  setup(){
   const L=this.level,arc=this.arc;Z=this.big?1.5:1;this.room=getRoom((L-1)%PAL.length,Z);
   /* arcade rounds stay small and short, but climb the same curve half again as fast (round 9 plays like level 13) */
-  const dl=this.dl=this.dials(arc?Math.min(1+(L-1)*1.5,14):L);if(arc){dl.types=Math.min(4+L,9);dl.lo=3;dl.hi=5}
+  const dl=this.dl=this.dials(arc?Math.min(1+(L-1)*1.5,14):L,!!arc);if(arc){dl.types=Math.min(4+L,9);dl.lo=3;dl.hi=5}
   if(this.big){dl.lo=Math.round(dl.lo*2.2);dl.hi=Math.round(dl.hi*2.2);dl.sig/=Z;dl.trW*=1.5;dl.hints++}  /* a longer level gets a little more help, so the curve matches Small */
   const nT=dl.types,lo=dl.lo,hi=dl.hi;this.cap=dl.cap;
   this.rem={};const list=[];
@@ -271,7 +276,7 @@ const Tidy={
    const I=IT[t];its.push({t,spr:I.spr[rnd(0,I.spr.length-1)],x:best.x,y:best.y,d:best.d,rot:I.up?rand(-.3,.3):rand(-1.3,1.3),flip:Math.random()<.5,wob:0,born:0,blk:false,cov:null,dim:0})}
   its.sort((a,b)=>a.d-b.d);its.forEach((it,i)=>it.born=-.15-i/its.length*.55);
   this.items=its;this.cover(true);this.tray=[];this.fl=[];this.slots=[0,1,2].map(()=>({o:null,st:'idle',tm:0,sq:0,pop:0}));
-  this.fx=new FX();this.fxS=new FX();this.t=0;this.over=false;this.endT=0;this.endFn=null;this.trayUses=0;this.hints=dl.hints;this.backs=this.big?2:1;this.hint=null;this.ptr=null;this.vx=this.vy=0;
+  this.fx=new FX();this.fxS=new FX();this.t=0;this.over=false;this.endT=0;this.endFn=null;this.trayUses=0;this.hints=dl.hints;this.backs=dl.backs+(this.big?1:0);this.hint=null;this.ptr=null;this.vx=this.vy=0;
   this.intro=1.7;this.warned=false;this.told=false;this.toldB=false;this.tutor=L===1&&!arc;this.jam=0;
   this.cam={x:(CX-190)*Z,y:340*Z};this.camTo={x:(CX+20)*Z,y:400*Z};this.clampCam();
   this.time=this.t0=arc?Math.round(16+this.total*Math.max(1.3,1.96-L*.06)):0;this.lastS=-1;
@@ -279,7 +284,7 @@ const Tidy={
   hud('Bin There','Level '+L+(this.big?' · Big':''),arc?this.clock():this.total+' left');
   dock([{id:'hint',label:'Find',icon:ICON.hint,n:this.hints,fn:()=>this.useHint(),aria:'Point out something a bin wants'},{id:'back',label:'Put back',icon:ICON.back,n:this.backs,fn:()=>this.putBack(),aria:'Put everything in the tray back in the room'}]);
   if(this.tutor)toast('Tap what the bins ask for · drag to look around');
-  else if(!arc&&(L===4||L===22))toast('One more tray slot is locked from here on');
+  else if(!arc&&(L===5||L===22))toast('One more tray slot is locked from here on');
  },
  clock(){const s=Math.max(0,Math.ceil(this.time));return`${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`},
  clampCam(){const c=this.cam,xr=A*Z-170;c.x=clamp(c.x,CX*Z-xr,CX*Z+xr);const k=Math.abs(c.x-CX*Z)/xr;c.y=clamp(c.y,lerp(270,420*Z-50,k),lerp(756*Z-276,420*Z+40,k))},

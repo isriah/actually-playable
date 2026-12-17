@@ -27,34 +27,42 @@ function segX(ax,ay,bx,by,cx,cy,dx,dy){const d1=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax),
 function xPt(ax,ay,bx,by,cx,cy,dx,dy){const t=((cx-ax)*(dy-cy)-(cy-ay)*(dx-cx))/((bx-ax)*(dy-cy)-(by-ay)*(dx-cx));return[ax+(bx-ax)*t,ay+(by-ay)*t]}
 function ptSeg(x,y,x1,y1,x2,y2){const dx=x2-x1,dy=y2-y1,l=dx*dx+dy*dy,t=l?clamp(((x-x1)*dx+(y-y1)*dy)/l,0,1):0;return Math.hypot(x-x1-dx*t,y-y1-dy*t)}
 /* P: pegs px/py/alive, ropes ra/rb (plug ids), plugs pos (peg), pr (ropes on the plug), lock 0 free 1 locked 2 keyed (key = rope), open, occ (peg -> plug) */
-function rx(P,i,j){const a=P.ra[i],b=P.rb[i],c=P.ra[j],d=P.rb[j];if(a===c||a===d||b===c||b===d)return false;const q=P.pos,X=P.px,Y=P.py;return segX(X[q[a]],Y[q[a]],X[q[b]],Y[q[b]],X[q[c]],Y[q[c]],X[q[d]],Y[q[d]])}
+function rx(P,i,j){if((P.gone>>i|P.gone>>j)&1)return false;const a=P.ra[i],b=P.rb[i],c=P.ra[j],d=P.rb[j];if(a===c||a===d||b===c||b===d)return false;const q=P.pos,X=P.px,Y=P.py;return segX(X[q[a]],Y[q[a]],X[q[b]],Y[q[b]],X[q[c]],Y[q[c]],X[q[d]],Y[q[d]])}
 function adjOf(P){const n=P.n,A=new Array(n).fill(0);for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)if(rx(P,i,j)){A[i]|=1<<j;A[j]|=1<<i}return A}
 function cnt(A){let c=0;for(let v of A)while(v){v&=v-1;c++}return c/2}
 function rowUpd(P,A,i){for(let j=0;j<P.n;j++){if(j===i)continue;if(rx(P,i,j)){A[i]|=1<<j;A[j]|=1<<i}else{A[i]&=~(1<<j);A[j]&=~(1<<i)}}}
 /* would plug p sitting in (free) peg keep every plug clear of every foreign rope line? */
 function legal(P,p,peg){const x=P.px[peg],y=P.py[peg],q=P.pos,X=P.px,Y=P.py;
- for(let r=0;r<P.n;r++){const a=P.ra[r],b=P.rb[r];if(a===p||b===p)continue;if(ptSeg(x,y,X[q[a]],Y[q[a]],X[q[b]],Y[q[b]])<NEAR)return false}
- for(const r of P.pr[p]){const o=P.ra[r]===p?P.rb[r]:P.ra[r],ox=X[q[o]],oy=Y[q[o]];for(let s=0;s<P.np;s++){if(s===p||s===o)continue;if(ptSeg(X[q[s]],Y[q[s]],x,y,ox,oy)<NEAR)return false}}
+ for(let r=0;r<P.n;r++){if(P.gone>>r&1)continue;const a=P.ra[r],b=P.rb[r];if(a===p||b===p)continue;if(ptSeg(x,y,X[q[a]],Y[q[a]],X[q[b]],Y[q[b]])<NEAR)return false}
+ for(const r of P.pr[p]){if(P.gone>>r&1)continue;const o=P.ra[r]===p?P.rb[r]:P.ra[r],ox=X[q[o]],oy=Y[q[o]];for(let s=0;s<P.np;s++){if(s===p||s===o||pGone(P,s))continue;if(ptSeg(X[q[s]],Y[q[s]],x,y,ox,oy)<NEAR)return false}}
  return true}
 function doMove(P,p,peg){P.occ[P.pos[p]]=-1;P.pos[p]=peg;P.occ[peg]=p}
-function movable(P,p,A){return(P.lock[p]===0||(P.lock[p]===2&&P.open[p]===1))&&(!A||!under(P,A,p))}
+/* freed ropes leave the board: a rope with no crossings is cleared, and a plug whose ropes are all cleared gives its hole back. The board only gets roomier as you go */
+function pGone(P,p){if(!P.gone)return false;for(const r of P.pr[p])if(!(P.gone>>r&1))return false;return true}
+function clearFree(P,A){let m=0;for(let r=0;r<P.n;r++)if(!(P.gone>>r&1)&&!A[r])m|=1<<r;if(!m)return 0;P.gone|=m;
+ for(let p=0;p<P.np;p++)if(P.occ[P.pos[p]]===p&&pGone(P,p))P.occ[P.pos[p]]=-1;return m}
+/* a stored answer under clearing: drop moves of plugs already cleared (they no longer block anything) */
+function prune(P,sol){const Q=cloneP(P),A=adjOf(Q);refreshOpen(Q,A);clearFree(Q,A);const out=[];
+ for(const[p,peg]of sol){if(pGone(Q,p))continue;out.push([p,peg]);doMove(Q,p,peg);for(const r of Q.pr[p])rowUpd(Q,A,r);refreshOpen(Q,A);clearFree(Q,A)}
+ return out}
+function movable(P,p,A){return!pGone(P,p)&&(P.lock[p]===0||(P.lock[p]===2&&P.open[p]===1))&&(!A||!under(P,A,p))}
 /* layering: z per rope, higher lies on top. A rope pinned under another rope at a crossing cannot be lifted; a rope that is moved is laid back down on top of everything */
 function over(P,A,r){if(!P.z)return 0;let m=0,v=A[r];while(v){const s=31-Math.clz32(v&-v);v&=v-1;if(P.z[s]>P.z[r])m|=1<<s}return m}
 function under(P,A,p){for(const r of P.pr[p])if(over(P,A,r))return true;return false}
 function raise(P,p){if(P.z)for(const r of P.pr[p])P.z[r]=++P.zt}
 /* the starting layer order: worked out from the known answer so that every one of its moves lifts a rope that is on top at that moment (null if no order can) */
-function zFor(P){const n=P.n,Q=cloneP(P),A=adjOf(Q),last=new Array(n).fill(-1),above=new Array(n).fill(0);refreshOpen(Q,A);
- for(let t=0;t<P.sol.length;t++){const[p,peg]=P.sol[t];
+function zFor(P){const n=P.n,Q=cloneP(P),A=adjOf(Q),last=new Array(n).fill(-1),above=new Array(n).fill(0);refreshOpen(Q,A);clearFree(Q,A);
+ for(let t=0;t<P.sol.length;t++){const[p,peg]=P.sol[t];if(pGone(Q,p))continue;
   for(const r of Q.pr[p]){let v=A[r];while(v){const s=31-Math.clz32(v&-v);v&=v-1;if(Q.pr[p].includes(s))continue;
     if(last[s]>=0&&last[s]>last[r])return null;if(last[s]<0&&last[r]<0)above[r]|=1<<s;else if(last[s]<0&&last[r]>=0){}else if(last[r]<last[s])return null}}
-  doMove(Q,p,peg);for(const r of Q.pr[p])last[r]=t;for(const r of Q.pr[p])rowUpd(Q,A,r);refreshOpen(Q,A)}
+  doMove(Q,p,peg);for(const r of Q.pr[p])last[r]=t;for(const r of Q.pr[p])rowUpd(Q,A,r);refreshOpen(Q,A);clearFree(Q,A)}
  /* topological order, bottom first: a rope goes down once every rope it must lie above is already down; ties by index */
  const z=new Array(n).fill(-1);let k=0;
  while(k<n){let pick=-1;for(let r=0;r<n&&pick<0;r++){if(z[r]>=0)continue;let ok=true,v=above[r];while(v){const s=31-Math.clz32(v&-v);v&=v-1;if(z[s]<0){ok=false;break}}if(ok)pick=r}
   if(pick<0)return null;z[pick]=k++}
  return z}
 function refreshOpen(P,A){let ch=false;for(let p=0;p<P.np;p++)if(P.lock[p]===2&&!P.open[p]&&A[P.key[p]]===0){P.open[p]=1;ch=true}return ch}
-function cloneP(P){return Object.assign({},P,{pos:P.pos.slice(),occ:P.occ.slice(),open:P.open.slice(),z:P.z?P.z.slice():P.z})}
+function cloneP(P){return Object.assign({},P,{gone:P.gone||0,pos:P.pos.slice(),occ:P.occ.slice(),open:P.open.slice(),z:P.z?P.z.slice():P.z})}
 /* lower bound on moves: a maximal matching in the crossing graph needs one rope moved per edge; a ring moves two ropes */
 function hLow(P,A){let used=0,m=0;for(let i=0;i<P.n;i++){if(used>>i&1)continue;const v=A[i]&~used;if(v){used|=1<<i|(v&-v);m++}}return m?Math.max(1,m-P.nring):0}
 /* exact minimum vertex cover of the crossing graph, given up once it passes lim (then 99) */
@@ -76,10 +84,10 @@ function solve(P,maxD,budget,lean){const A0=adjOf(P);if(!cnt(A0))return{sol:[],d
     doMove(P,p,peg);const B=A.slice();for(const r of P.pr[p])rowUpd(P,B,r);
     const hh=lean&&cnt(B)>c0?99:hLow(P,B);let ok=false;
     if(hh===0){path.push([p,peg]);ok=true}
-    else if(g+1+hh<=bound&&vcMin(B,P.n,bound-g-1+P.nring)<90){const snap=P.open,zs=P.z,zt=P.zt;P.open=snap.slice();refreshOpen(P,B);if(zs){P.z=zs.slice();raise(P,p)}
-     const k=P.pos.join(',')+'|'+P.open.join('')+(zs?'|'+zr(P.z):'');const s=seen.get(k);
+    else if(g+1+hh<=bound&&vcMin(B,P.n,bound-g-1+P.nring)<90){const snap=P.open,zs=P.z,zt=P.zt,gs=P.gone,os=P.occ;P.open=snap.slice();refreshOpen(P,B);if(zs){P.z=zs.slice();raise(P,p)}P.occ=os.slice();clearFree(P,B);
+     const k=P.pos.join(',')+'|'+P.open.join('')+'|'+P.gone+(zs?'|'+zr(P.z):'');const s=seen.get(k);
      if(s===undefined||s>g+1){seen.set(k,g+1);path.push([p,peg]);ok=dfs(B,g+1,bound,seen);if(!ok)path.pop()}
-     P.open=snap;P.z=zs;P.zt=zt}
+     P.open=snap;P.z=zs;P.zt=zt;P.gone=gs;P.occ=os}
     doMove(P,p,from);
     if(ok)return true;if(aborted)return false}}
   return false}
@@ -92,9 +100,9 @@ function greedyStep(P,A,R){const c0=cnt(A);let best=0,list=[];
    doMove(P,p,peg);const B=A.slice();for(const r of P.pr[p])rowUpd(P,B,r);const d=c0-cnt(B);doMove(P,p,from);
    if(d>best){best=d;list=[[p,peg]]}else if(d===best&&d>0)list.push([p,peg])}}
  return list.length?list[Math.floor(R()*list.length)]:null}
-function greedy(P0,cap,R){const P=cloneP(P0),A=adjOf(P),path=[];refreshOpen(P,A);let m=0;
+function greedy(P0,cap,R){const P=cloneP(P0),A=adjOf(P),path=[];refreshOpen(P,A);clearFree(P,A);let m=0;
  while(cnt(A)>0){if(m>=cap)return{ok:false,moves:m,why:'cap'};const mv=greedyStep(P,A,R);if(!mv)return{ok:false,moves:m,why:'stuck'};
-  doMove(P,mv[0],mv[1]);raise(P,mv[0]);path.push(mv);for(const r of P.pr[mv[0]])rowUpd(P,A,r);refreshOpen(P,A);m++}
+  doMove(P,mv[0],mv[1]);raise(P,mv[0]);path.push(mv);for(const r of P.pr[mv[0]])rowUpd(P,A,r);refreshOpen(P,A);clearFree(P,A);m++}
  return{ok:true,moves:m,path}}
 /* difficulty dials */
 function params(L,big){if(big)return paramsBig(L);const i=Math.min(L,20)-1,x=L>20?Math.min(2,Math.floor((L-20)/6)):0;return{
@@ -177,6 +185,7 @@ function build(L,seed,budget,big){const R=rng32(seed),pm=params(L,big),ri=(a)=>M
   sol.forEach(([p,peg],t)=>{if(t>0&&Q.lock[p]===0&&Q.pr[p].length===1&&!sol.slice(0,t).some(m=>m[0]===p)){for(let r=0;r<Q.n;r++)if(freed>>r&1&&A0[r]&&!Q.pr[p].includes(r)&&(!best||t>=best.t))best={t,p,r}}
    doMove(Q,p,peg);for(const r of Q.pr[p])rowUpd(Q,A,r);for(let r=0;r<Q.n;r++)if(!A[r])freed|=1<<r});
   if(best){P.lock[best.p]=2;P.key[best.p]=best.r}}
+ {const ps=prune(P,sol);if(ps.length<sol.length){sol=ps;exact=false}}
  P.sol=sol;P.min=sol.length;P.exact=exact;P.k=rev.length;P.cap=capOf(L,P.min);P.start=cnt(adjOf(P));
 {const z0=P.z;P.z=zFor(P);if(!P.z)P.z=z0;P.zt=P.n-1}
  P.gs=stuckRate(P,seed,16);P.seed=seed;
@@ -201,17 +210,17 @@ const BAKE=[
 [940796,[0,0,3,5,7,9,11,13],[1,2,4,6,8,10,12,14],[13,27,10,14,0,22,9,18,6,21,4,17,15,26,7],[1,5,8,11,12,16,19,20,24,25,29],"001000001002100",[11,7],[13,3,10,26,5,4,11,22,0,23],0,7,1],
 [36137659,[0,0,3,5,6,8,10,12],[1,2,4,6,7,9,11,13],[13,6,22,8,25,28,14,10,5,18,0,23,26,7],[1,4,9,12,15,16,17,19,20,21,24,27,29],"01000001002100",[10,7],[4,3,12,2,6,25,2,14,9,11],1,7,0.75],
 [28081445,[0,0,3,5,6,8,10,12],[1,2,4,6,7,9,11,13],[15,9,4,13,5,1,14,17,7,21,10,29,18,11],[0,2,3,6,8,12,16,19,20,22,24,25,27],"00000001002101",[10,7],[1,26,8,28,5,9,3,1,12,7,10,18],1,7,0.875],
-[20444147,[0,1,3,5,5,8,10,12,14],[1,2,4,6,7,9,11,13,15],[15,14,19,23,25,16,7,9,5,21,26,8,13,0,11,22],[1,2,3,4,6,10,12,17,20,27,29],"0001002000011000",[6,6],[0,18,7,15,10,9,6,24,5,26,7,28],0,8,0.375],
-[10083895,[0,1,3,5,5,8,10,12,14],[1,2,4,6,7,9,11,13,15],[6,27,18,8,26,10,12,13,4,3,7,16,0,21,1,28],[5,9,14,15,17,19,20,22,23,24,25,29],"2011000010000001",[0,8],[4,2,5,26,10,11,5,7,14,26],1,6,0.9375],
+[20444147,[0,1,3,5,5,8,10,12,14],[1,2,4,6,7,9,11,13,15],[15,14,19,23,25,16,7,9,5,21,26,8,13,0,11,22],[1,2,3,4,6,10,12,17,20,27,29],"0001002000011000",[6,6],[0,18,7,5,10,9,5,8],1,8,0.375],
+[10083895,[0,1,3,5,5,8,10,12,14],[1,2,4,6,7,9,11,13,15],[6,27,18,8,26,10,12,13,4,3,7,16,0,21,1,28],[5,9,14,15,17,19,20,22,23,24,25,29],"2011000010000001",[0,8],[4,2,5,3,10,0,14,4],1,6,0.9375],
 [7892505,[0,1,3,5,6,8,10,12,14],[1,2,4,6,7,9,11,13,15],[14,15,6,3,17,29,22,23,11,0,7,18,28,12,19,1],[2,4,5,8,9,10,13,16,20,24,26,27],"1010000100002100",[12,8],[10,25,3,21,14,3,1,7,10,19,12,15],1,7,0.6875],
 [30836075,[0,1,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[13,22,8,11,4,6,17,7,23,12,5,15,9,16,18,1,26,2],[0,3,10,14,19,20,21,25,27,28],"000211001000000001",[3,8],[15,24,9,29,16,1,12,26,3,9],1,8,0.375],
 [14610999,[0,1,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[23,10,8,25,7,6,29,14,17,19,11,22,2,21,24,28,18,20],[1,3,4,5,9,12,13,16,26,27],"001000000201011000",[9,9],[12,15,6,0,0,2,12,29,17,23,4,15,1,7,12,10],0,9,0.625],
 [5716953,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[1,22,15,18,11,26,17,25,20,29,4,5,3,12,28,13,14,2],[0,6,7,8,10,16,19,21,24,27],"000100012001100000",[8,9],[17,9,13,2,14,12,6,28,0,17],1,7,0.5625],
-[9285658,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[21,14,8,27,5,3,13,2,7,4,12,17,22,15,25,24,11,19],[1,6,10,16,18,20,23,26,28,29],"002000110010000100",[2,9],[8,9,17,7,14,19,3,0,1,25,2,27],1,7,1],
+[9285658,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[21,14,8,27,5,3,13,2,7,4,12,17,22,15,25,24,11,19],[1,6,10,16,18,20,23,26,28,29],"002000110010000100",[2,9],[8,9,17,0,14,19,3,0,0,4],1,7,1],
 [8246287,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[13,3,7,16,11,27,10,29,20,4,19,17,1,22,28,14,15,9],[0,2,5,6,8,12,18,21,24,25],"010010001001000020",[16,8],[9,26,6,23,13,10,7,22,15,29,16,4],1,6,1],
-[12757553,[0,1,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[3,27,0,15,12,17,7,24,20,8,2,21,18,5,13,19,14,22],[1,6,10,11,16,23,25,26,28,29],"000010010000210001",[12,9],[11,9,10,4,0,21,8,3,2,20,3,2,16,15,12,0],0,8,0.9375],
+[12757553,[0,1,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[3,27,0,15,12,17,7,24,20,8,2,21,18,5,13,19,14,22],[1,6,10,11,16,23,25,26,28,29],"000010010000210001",[12,9],[0,4,11,3,8,2,1,2,3,0,16,15,12,0],1,8,0.9375],
 [11299266,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[18,21,11,12,16,17,13,20,2,25,27,15,9,22,26,19,29,10],[0,1,3,4,5,6,8,14,24,28],"002000001001001010",[2,9],[9,7,15,25,17,19,4,10,10,16,12,23,2,9],1,7,0.9375],
-[205911,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[16,15,13,27,9,22,19,24,5,28,17,8,29,0,3,20,1,14],[2,4,7,10,11,12,21,23,25,26],"011100000000001020",[16,7],[12,6,8,29,4,18,15,9,4,20,11,18],1,8,0.875],
+[205911,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[16,15,13,27,9,22,19,24,5,28,17,8,29,0,3,20,1,14],[2,4,7,10,11,12,21,23,25,26],"011100000000001020",[16,7],[12,6,8,29,4,28,10,9,15,0],1,8,0.875],
 [842204,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[10,22,18,8,19,21,25,1,24,15,5,6,17,4,20,28,0,11],[2,3,7,9,13,14,23,26,27,29],"010001000101000020",[16,8],[12,12,14,16,7,20,17,1,15,17,8,28],0,6,0.5],
 [954852,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[13,1,5,3,27,19,22,6,25,7,18,21,28,14,2,15,12,23],[0,8,9,10,16,17,20,24,26,29],"000210000001000101",[3,9],[14,11,8,2,10,25,12,4,16,28,5,12,3,18,7,19],0,9,0.875],
 [962771,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[24,20,27,28,17,2,3,13,14,7,10,16,4,11,5,15,19,12],[1,6,8,18,21,22,23,25,26,29],"010001010000100200",[15,7],[8,0,13,9,15,11,0,15],1,4,0.625],
@@ -221,11 +230,11 @@ const BAKE=[
 [470802,[0,1,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[23,28,4,8,19,7,10,20,11,21,17,6,13,9,1,25,24,3],[2,5,12,14,15,16,18,22,27,29],"000000002110001001",[8,9],[15,0,2,26,16,4,3,24,8,25,5,11],0,6,0.5],
 [897637,[0,1,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[18,23,0,15,22,4,13,21,11,5,6,20,14,8,19,7,24,16],[2,3,9,10,12,17,25,27,28,29],"102100000100000001",[2,8],[7,1,10,21,1,6,16,23,5,24],1,8,1],
 [591369,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[12,16,1,3,4,28,24,25,20,7,2,10,29,8,6,19,5,18],[0,11,13,14,15,17,21,22,26,27],"000100200101000100",[6,9],[14,9,16,23,10,5,8,2,6,20],0,7,0],
-[1018204,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[23,15,28,18,7,17,3,26,16,20,10,9,5,12,1,25,11,0],[4,6,8,13,14,19,21,24,27,29],"001010000010010020",[16,8],[1,22,11,15,5,2,7,9,14,26,16,1],0,6,1],
+[1018204,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[23,15,28,18,7,17,3,26,16,20,10,9,5,12,1,25,11,0],[4,6,8,13,14,19,21,24,27,29],"001010000010010020",[16,8],[1,22,11,15,6,22,14,9,16,1],1,6,1],
 [607207,[0,1,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[20,16,18,3,1,19,2,26,23,12,7,11,0,14,15,27,8,24],[4,6,9,10,17,21,22,25,28,29],"100010010000201000",[12,9],[15,5,8,13,16,27,12,8,6,23],0,5,1],
 [1034042,[0,0,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[16,23,27,26,15,9,22,25,8,17,4,14,7,29,6,20,10,5],[0,1,2,12,13,18,19,21,24,28],"000000021010001010",[7,8],[13,3,5,29,2,11,4,27],1,7,0.125],
-[10048655,[0,1,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[16,20,10,25,17,26,2,11,1,22,5,7,18,19,9,28,27,15],[0,3,6,8,12,13,14,21,24,29],"001010002000001010",[8,9],[3,23,15,4,17,28,9,15,6,25,7,22,8,11],0,7,0.875],
-[7961994,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[1,7,29,21,15,11,2,17,14,27,24,22,6,16,12,20,19,13],[0,3,4,8,9,10,18,23,26,28],"000010010000020101",[13,9],[1,25,9,7,0,27,3,5,14,21,13,1],1,6,1]];
+[10048655,[0,1,3,5,6,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[16,20,10,25,17,26,2,11,1,22,5,7,18,19,9,28,27,15],[0,3,6,8,12,13,14,21,24,29],"001010002000001010",[8,9],[3,4,15,4,17,4,8,4,6,4],1,7,0.875],
+[7961994,[0,0,3,5,5,8,10,12,14,16],[1,2,4,6,7,9,11,13,15,17],[1,7,29,21,15,11,2,17,14,27,24,22,6,16,12,20,19,13],[0,3,4,8,9,10,18,23,26,28],"000010010000020101",[13,9],[3,5,8,21,0,19,14,1,12,5],1,6,1]];
 const BAKE_BIG=[
 [1013926763,[0,2,4,6,8,10],[1,3,5,7,9,11],[31,25,2,34,13,23,12,17,11,8,15,14],[1,5,7,21,24,28,33],"000000000000",[],[2,16,10,3],1,4,0],
 [1011270162,[0,2,4,6,8,10],[1,3,5,7,9,11],[2,28,18,10,1,29,4,20,3,25,11,8],[0,5,6,13,15,19,21,27,33],"000000000000",[],[3,9,6,10,0,17,4,14,8,1],1,6,0],
@@ -362,7 +371,7 @@ function unbake(L,e,big){const[seed,ra,rb,pos,dead,lk,keys,sl,exact,k,gs]=e,pm=p
  const key=pos.map(()=>-1);for(let i=0;i<keys.length;i+=2)key[keys[i]]=keys[i+1];
  const sol=[];for(let i=0;i<sl.length;i+=2)sol.push([sl[i],sl[i+1]]);
  const P={n,np,px,py,alive,ra,rb,pos,occ,pr,nring:pr.reduce((a,q)=>a+q.length-1,0),lock:[...lk].map(Number),key,open:pos.map(()=>0)};
- P.sol=sol;P.min=sol.length;P.exact=!!exact;P.k=k;P.cap=capOf(L,P.min);P.start=cnt(adjOf(P));P.gs=gs;P.seed=seed;P.z=zFor(P);P.zt=P.n-1;return P}
+ const ps=prune(P,sol);P.sol=ps;P.min=ps.length;P.exact=!!exact&&ps.length===sol.length;P.k=k;P.cap=capOf(L,P.min);P.start=cnt(adjOf(P));P.gs=gs;P.seed=seed;P.z=zFor(P);P.zt=P.n-1;return P}
 function baked(L,base){const e=!base?BAKE[L-1]:base>=1&&base<=8&&BAKE_ARC[L-3]?BAKE_ARC[L-3][base-1]:null;return e?unbake(L,e):null}
 /* Big levels 1-40 are baked offline (BAKE_BIG); past 40 they cycle through the top-tier layouts of levels 21-40 (same dials), since a fresh search takes seconds */
 function pickBig(L,J){{const e=BAKE_BIG[L<=40?L-1:20+(L-41)%20];if(e)return unbake(L,e,true)}
@@ -433,18 +442,18 @@ const ICON={undo:'<path d="M9 7L4.5 11.5 9 16" fill="none" stroke="currentColor"
  hint:'<path d="M12 3a6.5 6.5 0 0 0-3.8 11.8V17h7.6v-2.2A6.5 6.5 0 0 0 12 3z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/><path d="M9.5 20.5h5" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>'};
 
 const Game={
- _t:{hLow,zFor,raise,under,over,build,pick,pickBig,paramsBig,scoreBig,seedBig,unbake,BAKE_BIG,baked,score,seedOf,budOf,stuckRate,gTarget,capOf,solve,greedy,greedyStep,cloneP,adjOf,cnt,doMove,legal,movable,refreshOpen,rowUpd,params,rng32},
+ _t:{prune,clearFree,pGone,hLow,zFor,raise,under,over,build,pick,pickBig,paramsBig,scoreBig,seedBig,unbake,BAKE_BIG,baked,score,seedOf,budOf,stuckRate,gTarget,capOf,solve,greedy,greedyStep,cloneP,adjOf,cnt,doMove,legal,movable,refreshOpen,rowUpd,params,rng32},
  bestLine(){let n=0;for(const sk of['knotStars','knotStarsBig']){const m=store.get(sk,{});for(const k in m)n+=m[k]}return n?'★ '+n:''},
  begin(arc){this.arc=arc||null;this.big=!arc&&!!(AP.big&&AP.big());this.lvk=this.big&&AP.lvKey?AP.lvKey('knot'):'knotLevel';this.level=arc?Math.min(arc.level+2,13):store.get(this.lvk,1);this.seed=arc?1+(Math.random()*8|0):0;this.cache=null;this.setup()},
  setup(){const L=this.level;
   if(!this.cache||this.cache.L!==L||this.cache.big!==this.big)this.cache={L,big:this.big,P:this.big?pickBig(L):pick(L,this.seed),cols:shuffle(RCOL.slice())};
   this.ps=this.big?.86:1;this.rw=this.big?7.2:8.6;
-  const P=this.P=cloneP(this.cache.P),cols=this.cache.cols;
-  this.A=adjOf(P);refreshOpen(P,this.A);
+  const P=this.P=cloneP(this.cache.P),cols=this.cache.cols;P.cap=0;/* no move limit: play until untangled; stars still go by the fewest moves */
+  this.A=adjOf(P);refreshOpen(P,this.A);const gone0=clearFree(P,this.A);
   Object.assign(this,{t:0,wonLv:0,over:false,winT:0,loseT:0,moves:0,hist:[],drag:null,sel:-1,hint:null,idle:0,shake:0,bump:0,nfree:0,uses:{undo:3,hint:2}});
   this.fx=new FX();this.fxS=new FX();
   this.plugs=P.pos.map((peg,p)=>({x:P.px[peg],y:P.py[peg],pop:0,wig:0,lift:0,ap:-.1-p*.03,gone:false}));
-  this.ropes=P.ra.map((a,i)=>({col:cols[i%cols.length],cx:0,cy:0,vx:0,vy:0,free:this.A[i]===0,glow:0,pts:new Float32Array((NS+1)*2),ret:0,init:false}));
+  this.ropes=P.ra.map((a,i)=>({col:cols[i%cols.length],cx:0,cy:0,vx:0,vy:0,free:this.A[i]===0,glow:0,pts:new Float32Array((NS+1)*2),ret:0,init:false,cleared:!!(gone0>>i&1),retT:-1.1}));
   this.live=this.A.slice();this.marks=[];this.layout(0);
   hud('Knot Now','','');
   dock([{id:'undo',label:'Undo',icon:ICON.undo,n:3,fn:()=>this.undo(),aria:'Take back the last move'},{id:'hint',label:'Hint',icon:ICON.hint,n:2,fn:()=>this.useHint(),aria:'Show a good next move'}]);
@@ -468,18 +477,18 @@ const Game={
    const mx=(a.x+b.x)/2,my=(a.y+b.y)/2,qx=2*r.cx-mx,qy=2*r.cy-my,o=r.pts;
    for(let k=0;k<=NS;k++){const u=k/NS,v=1-u;o[k*2]=v*v*a.x+2*v*u*qx+u*u*b.x;o[k*2+1]=v*v*a.y+2*v*u*qy+u*u*b.y}}
   const A=this.live;A.fill(0);this.marks.length=0;
-  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){const a=P.ra[i],b=P.rb[i],c=P.ra[j],d=P.rb[j];if(a===c||a===d||b===c||b===d)continue;
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){if((P.gone>>i|P.gone>>j)&1)continue;const a=P.ra[i],b=P.rb[i],c=P.ra[j],d=P.rb[j];if(a===c||a===d||b===c||b===d)continue;
    if(!segX(pl[a].x,pl[a].y,pl[b].x,pl[b].y,pl[c].x,pl[c].y,pl[d].x,pl[d].y))continue;A[i]|=1<<j;A[j]|=1<<i;
    this.marks.push(xPt(pl[a].x,pl[a].y,pl[b].x,pl[b].y,pl[c].x,pl[c].y,pl[d].x,pl[d].y))}
   this.liveN=this.marks.length},
- nearPlug(p,R){let b=-1,bd=R;this.plugs.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<bd){bd=d;b=i}});return b},
+ nearPlug(p,R){let b=-1,bd=R;this.plugs.forEach((q,i)=>{if(pGone(this.P,i))return;const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<bd){bd=d;b=i}});return b},
  nearHole(x,y,R){const P=this.P;let b=-1,bd=R;for(let i=0;i<P.px.length;i++){if(!P.alive[i]||P.occ[i]>=0)continue;const d=Math.hypot(P.px[i]-x,P.py[i]-y);if(d<bd){bd=d;b=i}}return b},
  down(p){if(this.over||this.winT||this.loseT||this.t<.3)return;this.idle=0;const P=this.P;
   const i=this.nearPlug(p,30);
   if(i>=0){if(movable(P,i)&&under(P,this.A,i)){this.plugs[i].wig=1;sfx.nope();let m=0;for(const r of P.pr[i])m|=over(P,this.A,r);
-    for(let r=0;r<P.n;r++)if(m>>r&1)this.ropes[r].glow=1.4;toast('Pinned under another rope: move the glowing one first');this.sel=-1;return}
+    for(let r=0;r<P.n;r++)if(m>>r&1)this.ropes[r].glow=1.4;toast('Pinned: move the glowing rope first');this.sel=-1;return}
    if(!movable(P,i)){this.plugs[i].wig=1;sfx.nope();
-    if(P.lock[i]===2){const r=this.ropes[P.key[i]];r.glow=1.4;toast('Chained: untangle the glowing rope first')}else toast('Padlocked plugs cannot move');this.sel=-1;return}
+    if(P.lock[i]===2){const r=this.ropes[P.key[i]];r.glow=1.4;toast('Chained: free the glowing rope first')}else toast('Padlocked plugs cannot move');this.sel=-1;return}
    const q=this.plugs[i];this.drag={p:i,ox:q.x-p.x,oy:q.y-p.y,sx:p.x,sy:p.y,moved:false,peg:-1,ok:false};S.grab();if(this.hint&&this.hint.p!==i)this.hint=null;return}
   if(this.sel>=0){const h=this.nearHole(p.x,p.y,32);if(h>=0)this.tryMove(this.sel,h);this.sel=-1}},
  move(p){const d=this.drag;if(!d)return;const q=this.plugs[d.p];this.idle=0;
@@ -490,8 +499,8 @@ const Game={
   if(!d.moved){this.sel=this.sel===d.p?-1:d.p;sfx.tap();return}
   this.sel=-1;if(d.peg>=0)this.tryMove(d.p,d.peg);else S.back()},
  tryMove(p,peg){const P=this.P;if(!movable(P,p,this.A)){sfx.nope();this.plugs[p].wig=1;return false}
-  if(!legal(P,p,peg)){sfx.nope();this.plugs[p].wig=1;toast('Blocked: a rope would run through a plug');return false}
-  const old=this.xMap();this.hist.push({p,from:P.pos[p],to:peg,open:P.open.slice(),z:P.z&&P.z.slice(),zt:P.zt});doMove(P,p,peg);raise(P,p);this.moves++;this.plugs[p].pop=1;this.hint=null;S.plug();
+  if(!legal(P,p,peg)){sfx.nope();this.plugs[p].wig=1;toast('Blocked: a rope would cross a plug');return false}
+  const old=this.xMap();this.hist.push({p,from:P.pos[p],to:peg,open:P.open.slice(),z:P.z&&P.z.slice(),zt:P.zt,gone:P.gone,occ:P.occ.slice()});doMove(P,p,peg);raise(P,p);this.moves++;this.plugs[p].pop=1;this.hint=null;S.plug();
   this.fx.ring(P.px[peg],P.py[peg],13,'rgba(255,255,255,.9)');this.fx.puff(P.px[peg],P.py[peg],'rgba(255,240,210,.8)',5,40,3);
   this.A=adjOf(P);
   if(refreshOpen(P,this.A))for(let q=0;q<P.np;q++)if(P.lock[q]===2&&P.open[q]&&!this.plugs[q].unl){this.plugs[q].unl=true;const x=this.plugs[q].x,y=this.plugs[q].y;this.fx.burst(x,y,['#fff','#ffd76a',this.ropes[P.key[q]].col],12,150);this.fx.text(x,y-20,'Unchained!','#fff',14);S.unlock();this.plugs[q].pop=1}
@@ -500,13 +509,15 @@ const Game={
   const c=cnt(this.A),now=this.xMap();let gone=0;
   for(const k in old)if(!now[k]){const m=old[k];gone++;this.fx.ring(m[0],m[1],c?12:20,'#fff');this.fx.ring(m[0],m[1],c?7:11,'#ff8a96');this.fx.burst(m[0],m[1],['#ff5a6e','#fff','#ffd23f'],c?6:16,c?110:210)}
   if(gone&&c)this.fx.text(P.px[peg],P.py[peg]-26,'-'+gone,'#7ef0a5',17);
+  /* freed ropes come off the board and hand back their holes */
+  if(c){const m=clearFree(P,this.A);for(let i=0;i<P.n;i++)if(m>>i&1){const r=this.ropes[i];r.cleared=true;r.retT=-.25}}
   if(this.tip&&!(this.level===1&&!this.arc&&c))this.tip.out=this.tip.out||.0001;
   if(!c){this.winT=.0001;this.flash=1;this.shake=.18;this.ropes.forEach((r,i)=>{S.zip(i);r.glow=2.2});for(let k=0;k<3;k++)this.fx.add({k:'ring',x:P.px[peg],y:P.py[peg],size:26+k*46,c:k===1?'#ffd23f':'#fff',life:.55+k*.18,ky:1});snd(1568,.5,'sine',.05,0,.02);snd(2093,.7,'sine',.04,0,.1)}
   else if(P.cap&&this.moves>=P.cap)this.loseT=.0001;
   return true},
  xMap(){const P=this.P,o={},q=P.pos,X=P.px,Y=P.py;for(let i=0;i<P.n;i++)for(let j=i+1;j<P.n;j++)if(rx(P,i,j)){const a=q[P.ra[i]],b=q[P.rb[i]],c=q[P.ra[j]],d=q[P.rb[j]];o[i*32+j]=xPt(X[a],Y[a],X[b],Y[b],X[c],Y[c],X[d],Y[d])}return o},
  undo(){if(this.over||this.winT||this.uses.undo<=0)return;const h=this.hist.pop();if(!h){toast('Nothing to undo');sfx.nope();return}
-  const P=this.P;doMove(P,h.p,h.from);P.open=h.open;if(h.z){P.z=h.z;P.zt=h.zt}this.moves--;this.A=adjOf(P);this.ropes.forEach((r,i)=>r.free=this.A[i]===0);
+  const P=this.P;doMove(P,h.p,h.from);P.open=h.open;if(h.z){P.z=h.z;P.zt=h.zt}P.gone=h.gone;P.occ=h.occ;this.ropes.forEach((r,i)=>{if(r.cleared&&!(P.gone>>i&1)){r.cleared=false;r.ret=0;r.retT=0;r.done=false}});this.moves--;this.A=adjOf(P);this.ropes.forEach((r,i)=>r.free=this.A[i]===0);
   for(let q=0;q<P.np;q++)if(P.lock[q]===2&&!P.open[q])this.plugs[q].unl=false;
   this.loseT=0;this.hint=null;this.sel=-1;this.drag=null;dockSet('undo',--this.uses.undo);S.back();this.plugs[h.p].pop=1},
  findHint(){const P=this.P,h=this.hist,S0=P.sol;
@@ -516,7 +527,7 @@ const Game={
   if(r.sol&&r.sol.length)return r.sol[0];
   return greedyStep(cloneP(P),this.A.slice(),Math.random)},
  useHint(){if(this.over||this.winT||this.loseT||this.uses.hint<=0)return;const m=this.findHint();
-  if(!m){toast('No good move from here: try Undo');sfx.nope();return}
+  if(!m){toast('No good move here: try Undo');sfx.nope();return}
   this.hint={p:m[0],peg:m[1],t:0};dockSet('hint',--this.uses.hint);sfx.go();this.sel=-1},
  update(dt){this.t+=dt;this.idle+=dt;const P=this.P,pl=this.plugs;
   if(this.shake>0)this.shake-=dt;if(this.bump>0)this.bump-=dt*3;if(this.hint)this.hint.t+=dt;
@@ -525,15 +536,17 @@ const Game={
    q.lift=lerp(q.lift,held?9:0,Math.min(1,dt*18));
    if(!held){const tx=P.px[P.pos[p]],ty=P.py[P.pos[p]],k=Math.min(1,dt*20);q.x+=(tx-q.x)*k;q.y+=(ty-q.y)*k;if(Math.abs(tx-q.x)+Math.abs(ty-q.y)<.05){q.x=tx;q.y=ty}}}
   for(const r of this.ropes)if(r.glow>0)r.glow-=dt*1.1;
+  if(!this.winT)this.ropes.forEach((r,i)=>{if(!r.cleared||r.ret>=1)return;r.retT+=dt;r.ret=clamp(r.retT/.32,0,1);
+   if(r.ret>=1){const a=pl[P.ra[i]];this.fx.burst(a.x,a.y,[r.col,shade(r.col,.4),'#fff'],8,130);this.fx.ring(a.x,a.y,11,'#fff');sfx.pop(i)}});
   if(this.flash>0)this.flash-=dt*2.2;
   if(this.tip){const tp=this.tip;tp.t+=dt;if(tp.out){tp.out+=dt;if(tp.out>.4)this.tip=null}else if(tp.rope>=0&&this.ropes[tp.rope].glow<.7)this.ropes[tp.rope].glow=1.3}
   this.layout(dt);this.fx.update(dt);this.fxS.update(dt);
   const c=cnt(this.A),shown=this.drag&&this.drag.moved?this.liveN:c,left=P.cap?P.cap-this.moves:-1;
-  setSub(`${this.big?'Big · ':''}Level ${this.wonLv||this.level}`);setPill(P.cap?`${left} ${left===1?'move':'moves'} left`:'Free play',P.cap&&left<=2);
+  setSub(`${this.big?'Big · ':''}Level ${this.wonLv||this.level}`);setPill(P.cap?`${left} ${left===1?'move':'moves'} left`:`Par ${P.min}`,P.cap&&left<=2);
   if(this.over)return;
   if(this.winT){const w0=this.winT;this.winT+=dt;
-   this.ropes.forEach((r,i)=>{const u=clamp((this.winT-.55-i*.07)/.32,0,1);r.ret=u;if(u>=1&&!r.done){r.done=true;const a=pl[P.ra[i]];this.fx.burst(a.x,a.y,[r.col,shade(r.col,.4),'#fff'],10,150);this.fx.ring(a.x,a.y,12,'#fff');sfx.pop(i)}});
-   for(let p=0;p<P.np;p++){const at=.04+p*.022;if(w0<at&&this.winT>=at){pl[p].pop=1;this.fx.puff(pl[p].x,pl[p].y,'rgba(255,236,160,.9)',3,60,3)}}
+   this.ropes.forEach((r,i)=>{if(r.cleared){r.ret=1;return}const u=clamp((this.winT-.55-i*.07)/.32,0,1);r.ret=u;if(u>=1&&!r.done){r.done=true;const a=pl[P.ra[i]];this.fx.burst(a.x,a.y,[r.col,shade(r.col,.4),'#fff'],10,150);this.fx.ring(a.x,a.y,12,'#fff');sfx.pop(i)}});
+   for(let p=0;p<P.np;p++){const at=.04+p*.022;if(w0<at&&this.winT>=at&&!P.pr[p].every(j=>this.ropes[j].cleared)){pl[p].pop=1;this.fx.puff(pl[p].x,pl[p].y,'rgba(255,236,160,.9)',3,60,3)}}
    if(this.winT<.6)for(let k=0;k<2;k++){const r=this.ropes[rnd(0,P.n-1)],q=rnd(0,NS);this.fx.add({k:'puff',x:r.pts[q*2],y:r.pts[q*2+1],vx:rand(-25,25),vy:rand(-50,-10),size:rand(1.6,3),life:rand(.3,.55),c:'#fff6c8'})}
    if(w0<.5&&this.winT>=.5){sfx.win();this.fxS.confetti()}
    if(this.winT>.55+P.n*.07+1.25)this.win();return}
@@ -554,7 +567,7 @@ const Game={
   /* status shelf: crossings, a pip per rope, moves */
   {const c=d?this.liveN:cnt(this.A),b=1+Math.max(0,this.bump)*.25;
    label(g,'CROSSINGS',70,79,10,'#8fa6c8','',0);g.save();g.translate(70,103);g.scale(b,b);label(g,c?String(c):'0',0,0,30,c?'#ff7a8a':'#7ef0a5','#0e1626',5);g.restore();
-   label(g,'MOVES LEFT',330,79,10,'#8fa6c8','',0);const left=P.cap?P.cap-this.moves:-1;label(g,P.cap?String(left):'∞',330,103,30,P.cap&&left<=2?'#ffb03b':'#fff','#0e1626',5);
+   label(g,'MOVES',330,79,10,'#8fa6c8','',0);label(g,String(this.moves),330,103,30,this.moves>P.min?'#ffb03b':'#fff','#0e1626',5);
    const n=P.n,w=Math.min(17,(this.big?190:150)/n),x0=200-(n-1)*w/2;
    const pr=Math.min(6.4,w*.46);
    for(let i=0;i<n;i++){const r=this.ropes[i],x=x0+i*w,f=this.live[i]===0;g.fillStyle='#0e1626';dot(g,x,96,pr);g.fillStyle=f?r.col:shade(r.col,-.55);dot(g,x,96,pr*.75);if(f){g.strokeStyle='rgba(255,255,255,.9)';g.lineWidth=1.5;g.beginPath();g.arc(x,96,pr,0,TAU);g.stroke()}}
@@ -565,18 +578,21 @@ const Game={
   if(d||this.sel>=0){const sp=d?d.p:this.sel;for(let i=0;i<P.px.length;i++){if(!P.alive[i]||P.occ[i]>=0)continue;const x=P.px[i],y=P.py[i];
     if(legal(P,sp,i)){const hot=d&&d.peg===i;g.strokeStyle=hot?'#fff':'rgba(255,255,255,.75)';g.lineWidth=hot?3.5:2;g.beginPath();g.arc(x,y,hot?14+Math.sin(t*10):12,0,TAU);g.stroke();if(hot){g.fillStyle='rgba(255,255,255,.3)';dot(g,x,y,14)}}
     else{g.strokeStyle='rgba(214,60,70,.75)';g.lineWidth=2.4;g.lineCap='round';g.beginPath();g.moveTo(x-4,y-4);g.lineTo(x+4,y+4);g.moveTo(x+4,y-4);g.lineTo(x-4,y+4);g.stroke()}}}
+  /* crossings: a pulsing red glow laid UNDER the ropes, so a cluster of crossings never hides the ropes or which one lies on top */
+  if(!this.winT){const rs=this.big?.86:1;for(const m of this.marks){const pu=.5+.5*Math.sin(t*6+m[0]*.05),R=(17+pu*4)*rs,rg=g.createRadialGradient(m[0],m[1],0,m[0],m[1],R);
+   rg.addColorStop(0,'rgba(255,30,60,.95)');rg.addColorStop(.6,'rgba(255,30,60,.55)');rg.addColorStop(1,'rgba(255,40,64,0)');g.fillStyle=rg;dot(g,m[0],m[1],R)}}
   /* ropes, the one in the hand last so it lies on top */
   const ord=this.ropes.map((_,i)=>i);if(P.z)ord.sort((a,b)=>P.z[a]-P.z[b]);if(d||this.sel>=0){const sp=d?d.p:this.sel;ord.sort((a,b)=>(P.pr[sp].includes(a)?1:0)-(P.pr[sp].includes(b)?1:0))}
   const win=this.winT>0;
   for(const i of ord){const r=this.ropes[i],f=this.live[i]===0;let n=NS+1;if(r.ret>0)n=Math.round((NS+1)*(1-smooth(r.ret)));
    const ap=Math.min(pl[P.ra[i]].ap,pl[P.rb[i]].ap);if(ap<=0)continue;g.globalAlpha=clamp(ap*2,0,1);
    drawRope(g,r.pts,n,r.col,this.rw,Math.max(r.glow,f?(win?.9:.34+.12*Math.sin(t*3+i)):0),!f);g.globalAlpha=1}
-  /* crossings */
-  if(!win){const ms=(this.marks.length>9?.78:1)*(this.big?.86:1);for(const m of this.marks){const pu=.5+.5*Math.sin(t*6+m[0]*.05);g.save();g.translate(m[0],m[1]);g.scale(ms,ms);const x=0,y=0;/* an open ring, so which rope lies on top stays visible */g.strokeStyle='rgba(255,60,80,.28)';g.lineWidth=6;g.beginPath();g.arc(x,y,13+pu*2.5,0,TAU);g.stroke();g.strokeStyle='#2b1d3a';g.lineWidth=4.4;g.beginPath();g.arc(x,y+.6,11.5,0,TAU);g.stroke();g.strokeStyle='#fff';g.lineWidth=3.2;g.beginPath();g.arc(x,y,11.5,0,TAU);g.stroke();g.strokeStyle='#f0364f';g.lineWidth=1.8;g.beginPath();g.arc(x,y,11.5,0,TAU);g.stroke();g.restore()}}
+  /* a tiny pin on top of each crossing: marks it without hiding which rope is over */
+  if(!win)for(const m of this.marks){g.fillStyle='#fff';dot(g,m[0],m[1],3.6);g.fillStyle='#f0364f';dot(g,m[0],m[1],2.5)}
   /* plugs */
   const drawPlug=p=>{const q=pl[p];if(q.ap<=0)return;const i=P.pr[p][0],r=this.ropes[i];
    let x=q.x,y=q.y,sc=(q.ap>=1?1:eob(clamp(q.ap,0,1)))*(1+Math.max(0,q.pop)*.22*Math.sin(Math.max(0,q.pop)*Math.PI));
-   if(win){const isB=P.rb[i]===p&&P.pr[p].length===1;if(isB&&r.ret>0){const k=Math.max(0,Math.round((NS+1)*(1-smooth(r.ret)))-1);x=r.pts[k*2];y=r.pts[k*2+1]}
+   if(win||P.pr[p].some(j=>this.ropes[j].cleared)){const isB=P.rb[i]===p&&P.pr[p].length===1;if(isB&&r.ret>0){const k=Math.max(0,Math.round((NS+1)*(1-smooth(r.ret)))-1);x=r.pts[k*2];y=r.pts[k*2+1]}
     let rm=0;for(const j of P.pr[p])rm=Math.max(rm,1-this.ropes[j].ret);if(rm<=0)return;if(rm<.25)sc*=rm/.25}
    if(q.wig>0)x+=Math.sin(q.wig*22)*q.wig*4;
    if(this.sel===p){g.strokeStyle='rgba(255,255,255,.95)';g.lineWidth=3;g.beginPath();g.arc(x,y,16+Math.sin(t*8),0,TAU);g.stroke()}
